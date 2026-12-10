@@ -80,7 +80,7 @@ func parseHongguoAppDetail(result map[string]any, seriesID string) (hongguoDetai
 		video, _ := row.(map[string]any)
 		videoID := mapString(video, "vid")
 		index, err := strconv.Atoi(mapString(video, "vid_index"))
-		if err != nil || index < 1 || !hongguoNumericID.MatchString(videoID) {
+		if err != nil || index < 1 || !validHongguoVideoID(videoID) {
 			return entry, errors.New("红果 App 分集编号或视频 ID 无效")
 		}
 		if identifier := mapString(video, "series_id"); identifier != "" && identifier != seriesID {
