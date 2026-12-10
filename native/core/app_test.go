@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNativeMetadataPreservesIdentityAndCover(t *testing.T) {
@@ -168,5 +169,77 @@ func TestHongguoDetailAndPlayableQuality(t *testing.T) {
 	}})
 	if err != nil || media.Quality != 1080 || !strings.HasSuffix(media.URL, "high.mp4") {
 		t.Fatalf("wrong playable quality: %v", err)
+	}
+}
+
+func TestHongguoWebEpisodeIDsAndPublicMedia(t *testing.T) {
+	const seriesID = "700001"
+	const firstID = "v1_abcdefghijklmnopqrstuvwxyzA"
+	const thirdID = "v1_ABCDEFGHIJKLMNOPQRSTUVWXYZb"
+	const firstMedia = hongguoBaseURL + "/video/public/" + firstID + "/360p.mp4"
+	const firstPage = `_ROUTER_DATA = {"loaderData":{"player_(series_id)/page":{"vid":"` + firstID +
+		`","series_id":"` + seriesID + `"}}};<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"` +
+		firstMedia + `"}</script>`
+
+	downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		var body string
+		switch request.URL.Path {
+		case "/detail":
+			body = `_ROUTER_DATA = {"loaderData":{"detail_page":{"seriesDetail":{"vid_list":["` +
+				firstID + `","invalid/vid","` + thirdID + `"]}}}};`
+		case "/player/" + seriesID:
+			body = firstPage
+		case "/player/" + seriesID + "/" + thirdID:
+			body = `_ROUTER_DATA = {"loaderData":{"player_(series_id)/(vid)/page":{"vid":"` +
+				thirdID + `","series_id":"` + seriesID + `","protectedPlayback":true}}};`
+		default:
+			t.Errorf("unexpected request: %s", request.URL.Path)
+			return sourceFixtureResponse(request, 404, ""), nil
+		}
+		return sourceFixtureResponse(request, 200, body), nil
+	})
+	ctx := context.Background()
+	_, chapters, err := downloader.fetchHongguoWebChapters(ctx, seriesID)
+	if err != nil || len(chapters) != 2 || chapters[1].EpisodeString(0) != "3" {
+		t.Fatalf("web chapter parsing failed: %v, %+v", err, chapters)
+	}
+	media, err := downloader.resolveHongguoMedia(ctx, Task{DramaID: "hongguo:" + seriesID, Chapter: chapters[0]})
+	if err != nil || media.URL != firstMedia {
+		t.Fatalf("first episode did not use public media: %v, %s", err, media.URL)
+	}
+	if media := hongguoPublicWebVideo(firstPage, thirdID); media != "" {
+		t.Fatalf("accepted public media for another episode: %s", media)
+	}
+	if _, err := downloader.resolveHongguoMedia(ctx, Task{DramaID: "hongguo:" + seriesID, Chapter: chapters[1]}); err == nil ||
+		!strings.Contains(err.Error(), "未提供此集的公开播放地址") {
+		t.Fatalf("unexpected result for episode without public media: %v", err)
+	}
+}
+
+func TestHongguoPlaybackRefreshesInvalidChapterByEpisode(t *testing.T) {
+	const seriesID = "700091"
+	const videoID = "800092"
+	const address = "https://media.example.test/episode-2.mp4"
+	downloader := sourceFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected network request: %s", request.URL.Path)
+		return nil, nil
+	})
+	downloader.hongguoClient().details[seriesID] = hongguoDetailEntry{
+		Chapters: []Chapter{
+			{VideoURL: "hongguo-cenc://800091", CurrentEpisode: rawEpisode(1)},
+			{VideoURL: "hongguo-cenc://" + videoID, CurrentEpisode: rawEpisode(2)},
+		},
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	hongguoMediaCachePut(videoID, providerMedia{URL: address})
+	t.Cleanup(func() { hongguoMediaCacheDrop(videoID) })
+
+	media, err := downloader.resolveHongguoMedia(context.Background(), Task{
+		DramaID: "hongguo:" + seriesID,
+		Chapter: Chapter{VideoURL: "hongguo-cenc://invalid", CurrentEpisode: rawEpisode(2)},
+		Index:   1,
+	})
+	if err != nil || media.URL != address {
+		t.Fatalf("invalid cached ID did not recover the same episode: %v, %s", err, media.URL)
 	}
 }
