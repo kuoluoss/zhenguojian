@@ -52,7 +52,7 @@ func providerSourceForURL(raw string) string {
 	switch {
 	case host == "huangguoai.com" || strings.HasSuffix(host, ".ediayikma.cc") || strings.HasSuffix(host, ".agdkczeyx.cc"):
 		return sourceHuangguoAI
-	case host == "huangguo.video" || host == "huangguoai.fit":
+	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world":
 		return sourceHuangguoVideo
 	case host == "tideember.cc" || host == "xqjurgek.top":
 		return sourceHuangdou
@@ -152,7 +152,17 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (provi
 			media.Referer = client.host + "/home"
 		}
 	}
-	if chapter.PageURL != "" && (chapter.Source == sourceHuangguoAI || chapter.Source == sourceHuangguoVideo) {
+	// 黄果 AI 站点已改为加密边缘通道取址：页面里的 videoInitialData 不再带签名地址，
+	// 播放地址只能通过 /api/videos/:id/episodes/:ep/playback 换取。
+	if chapter.Source == sourceHuangguoAI && !isProviderHTTPMediaURL(media.URL) {
+		if _, sourceID, valid := splitProviderDramaID(task.DramaID); valid {
+			if playbackURL, playbackErr := d.fetchHuangguoAIPlaybackURL(ctx, sourceID, chapter.EpisodeString(task.Index)); playbackErr == nil {
+				media.URL = playbackURL
+				media.Referer = firstNonEmpty(chapter.PageURL, d.providerBaseURL(chapter.Source)+"/")
+			}
+		}
+	}
+	if !isProviderHTTPMediaURL(media.URL) && chapter.PageURL != "" && (chapter.Source == sourceHuangguoAI || chapter.Source == sourceHuangguoVideo) {
 		responses := &playbackResponseURLs{}
 		pageContext := context.WithValue(ctx, playbackResponseURLsKey{}, responses)
 		body, err := d.fetchProviderText(pageContext, chapter.PageURL, media.Referer)
