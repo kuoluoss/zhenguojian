@@ -20,8 +20,6 @@ type nativeCategory struct {
 var nativeAICategories = []nativeCategory{
 	{ID: "ai-duanju", Name: "AI 短剧"},
 	{ID: "ai-manju", Name: "AI 漫剧"},
-	{ID: "ai-huanlian", Name: "AI 换脸"},
-	{ID: "ai-mogai", Name: "AI 魔改"},
 }
 
 func nativeCatalogKey(source, category string) string {
@@ -149,6 +147,17 @@ func parseHuangguoVideoCategories(body string) []nativeCategory {
 	return categories
 }
 
+type huangguoAICategoryResult struct {
+	name    string
+	items   []Drama
+	err     error
+	offline bool
+}
+
+func huangguoAICategoryOffline(err error) bool {
+	return catalogGoneStatus(err)
+}
+
 func (d *Downloader) fetchHuangguoAICatalogPage(ctx context.Context, page int, category string) ([]Drama, bool, error) {
 	categories := nativeAICategories
 	if category != "" {
@@ -159,17 +168,14 @@ func (d *Downloader) fetchHuangguoAICatalogPage(ctx context.Context, page int, c
 			}
 		}
 	}
-	type categoryResult struct {
-		items []Drama
-		err   error
-	}
-	results := make([]categoryResult, len(categories))
+	results := make([]huangguoAICategoryResult, len(categories))
 	slots := make(chan struct{}, 2)
 	var group sync.WaitGroup
 	for index, entry := range categories {
 		group.Add(1)
 		go func(index int, entry nativeCategory) {
 			defer group.Done()
+			results[index].name = entry.Name
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -179,24 +185,35 @@ func (d *Downloader) fetchHuangguoAICatalogPage(ctx context.Context, page int, c
 			}
 			address := fmt.Sprintf("%s/api/videos/category/%s?sort=hot&page=%d&size=24", d.providerBaseURL(sourceHuangguoAI), url.PathEscape(entry.ID), page)
 			body, err := d.fetchProviderText(ctx, address, d.providerBaseURL(sourceHuangguoAI)+"/"+entry.ID+"/")
-			if err == nil {
-				results[index].items = parseHuangguoAIJSONCards([]byte(body), address, entry.Name)
-			}
 			if err != nil {
+				if huangguoAICategoryOffline(err) {
+					results[index].offline = true
+					return
+				}
 				results[index].err = fmt.Errorf("%s: %w", entry.Name, err)
+				return
 			}
+			results[index].items = parseHuangguoAIJSONCards([]byte(body), address, entry.Name)
 		}(index, entry)
 	}
 	group.Wait()
 	var items []Drama
 	var failures []error
+	var offline []string
 	more := false
 	for _, result := range results {
 		items = append(items, result.items...)
+		if result.offline {
+			offline = append(offline, result.name)
+			continue
+		}
 		more = more || len(result.items) >= 24 || result.err != nil
 		if result.err != nil {
 			failures = append(failures, result.err)
 		}
+	}
+	if category != "" && len(offline) == 1 {
+		return nil, false, fmt.Errorf("%s：该分类已在站点下线，请刷新分类列表", offline[0])
 	}
 	return items, more, errors.Join(failures...)
 }

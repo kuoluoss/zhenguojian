@@ -34,7 +34,8 @@ const (
 var (
 	huangguoAIBaseURL     = "https://huangguoai.com"
 	huangguoAIBaseMirrors = []string{"https://huangguoai.com", "https://thu.agdkczeyx.cc", "https://ttvoij.ediayikma.cc", "https://thu.ediayikma.cc", "https://pku.ediayikma.cc", "https://fdu.ediayikma.cc"}
-	huangguoVideoBaseURL  = "https://huangguoai.fit"
+	huangguoVideoBaseURL  = "https://huangguoai.world"
+	huangguoVideoMirrors  = []string{"https://huangguoai.world", "https://huangguoai.fit"}
 
 	huangguoAISlugs     = []string{"recommend", "newest", "ai-duanju", "ai-manju", "ai-huanlian", "ai-mogai", "ranks/hot"}
 	huangguoAITypeNames = map[string]string{"recommend": "精选推荐", "newest": "最近上新", "ai-duanju": "AI成人短剧", "ai-manju": "AI成人漫剧", "ai-huanlian": "AI换脸", "ai-mogai": "AI魔改", "ranks/hot": "排行榜"}
@@ -97,7 +98,7 @@ func canonicalProviderSource(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "huangguo", "huangguoai", "huangguoai.com":
 		return sourceHuangguoAI
-	case "huangguo-video", "huangguo.video", "huangguoai.fit":
+	case "huangguo-video", "huangguo.video", "huangguoai.fit", "huangguoai.world":
 		return sourceHuangguoVideo
 	case "huangdou", "tideember.cc", "xqjurgek.top":
 		return sourceHuangdou
@@ -485,7 +486,7 @@ func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer
 			}(candidate)
 		}
 	}
-	var lastErr error
+	var lastErr, goneErr error
 	for index := 0; index < total; index++ {
 		select {
 		case <-ctx.Done():
@@ -498,8 +499,15 @@ func (d *Downloader) raceProviderCandidates(ctx context.Context, rawURL, referer
 			}
 			if result.err != nil {
 				lastErr = result.err
+				// 410 是"该内容已下线"的确定答复，比超时更可信，优先保留给调用方判断。
+				if goneErr == nil && catalogGoneStatus(result.err) {
+					goneErr = result.err
+				}
 			}
 		}
+	}
+	if goneErr != nil {
+		return "", goneErr
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("黄果来源请求失败：%d 个候选域名均未返回内容", len(candidates))
@@ -557,7 +565,24 @@ func (d *Downloader) fetchProviderTextTimeout(ctx context.Context, rawURL, candi
 
 func providerURLCandidates(rawURL string) []string {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() != "huangguoai.com" {
+	if err != nil {
+		return []string{rawURL}
+	}
+	if providerSourceForURL(rawURL) == sourceHuangguoVideo {
+		// 剧场站点 2026-12 把主域名从 huangguoai.fit 换成 huangguoai.world，
+		// 旧域名只保留 301 与 Cloudflare 拦截页，两个都试以免任一边抖动。
+		out := make([]string, 0, len(huangguoVideoMirrors))
+		for _, mirror := range huangguoVideoMirrors {
+			if candidate := rehostProviderURL(u, mirror); candidate != "" {
+				out = append(out, candidate)
+			}
+		}
+		if len(out) == 0 {
+			return []string{rawURL}
+		}
+		return out
+	}
+	if u.Hostname() != "huangguoai.com" {
 		return []string{rawURL}
 	}
 	out := make([]string, 0, len(huangguoAIBaseMirrors)+8)
@@ -1541,4 +1566,32 @@ func normalizeProviderMediaURL(pageURL, raw string) string {
 func isProviderHTTPMediaURL(raw string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && parsed.User == nil
+}
+
+// fetchHuangguoAIPlaybackURL 通过站点加密边缘通道换取单集签名播放地址。
+func (d *Downloader) fetchHuangguoAIPlaybackURL(ctx context.Context, sourceID, episode string) (string, error) {
+	sourceID = strings.Trim(strings.TrimSpace(sourceID), "/")
+	episode = strings.TrimSpace(episode)
+	if sourceID == "" || episode == "" {
+		return "", fmt.Errorf("黄果播放取址缺少剧集标识")
+	}
+	path := "/api/videos/" + url.PathEscape(sourceID) + "/episodes/" + url.PathEscape(episode) + "/playback"
+	payload, err := d.edgeAPICall(ctx, sourceHuangguoAI, "playback", http.MethodPost, path, []byte("{}"))
+	if err != nil {
+		return "", err
+	}
+	var envelope struct {
+		Data struct {
+			Streams map[string]string `json:"streams"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return "", fmt.Errorf("播放地址响应无法解析: %w", err)
+	}
+	for _, key := range []string{"main", "preview"} {
+		if media := strings.TrimSpace(envelope.Data.Streams[key]); isProviderHTTPMediaURL(media) {
+			return media, nil
+		}
+	}
+	return "", fmt.Errorf("站点未返回播放地址")
 }

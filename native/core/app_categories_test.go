@@ -72,6 +72,32 @@ func TestNativeCategoryDiscoveryUsesSourceLinks(t *testing.T) {
 	}
 }
 
+func TestOfflineAICategoryIsSkippedInsteadOfFailing(t *testing.T) {
+	engine := sourceFixtureEngine(t, func(request *http.Request) (*http.Response, error) {
+		category := request.URL.Path[strings.LastIndex(request.URL.Path, "/")+1:]
+		if category == "ai-gone" {
+			return sourceFixtureResponse(request, http.StatusGone, `{"data":[],"status":0,"msg":"内容已下线"}`), nil
+		}
+		rows := make([]map[string]any, 2)
+		for index := range rows {
+			rows[index] = map[string]any{"id": fmt.Sprintf("%s-%d", category, index), "title": "合成分类剧集"}
+		}
+		body, _ := json.Marshal(map[string]any{"data": rows})
+		return sourceFixtureResponse(request, 200, string(body)), nil
+	})
+	original := nativeAICategories
+	nativeAICategories = []nativeCategory{{ID: "ai-duanju", Name: "AI 短剧"}, {ID: "ai-gone", Name: "已下线分类"}}
+	t.Cleanup(func() { nativeAICategories = original })
+
+	result, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1})
+	if err != nil || result.Warning != "" || len(result.Items) != 2 {
+		t.Fatal("an offline category failed the whole source", err, result.Warning, len(result.Items))
+	}
+	if _, more, err := engine.downloader.fetchHuangguoAICatalogPage(context.Background(), 1, "ai-gone"); err == nil || more {
+		t.Fatal("a selected offline category was not reported", err, more)
+	}
+}
+
 func TestLegacyResource404KeepsHealthyEndpoint(t *testing.T) {
 	d := legacyFixtureDownloader(t, func(request *http.Request) (*http.Response, error) {
 		if strings.Contains(request.URL.Path, "/detail/") {

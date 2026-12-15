@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,6 +47,30 @@ func catalogResponseBlockReason(response *http.Response, body []byte) string {
 	return reason
 }
 
+type catalogStatusError struct {
+	host   string
+	status int
+	reason string
+}
+
+func (err *catalogStatusError) Error() string {
+	if err.reason != "" {
+		return fmt.Sprintf("%s HTTP %d：%s", err.host, err.status, err.reason)
+	}
+	return fmt.Sprintf("%s HTTP %d", err.host, err.status)
+}
+
+func catalogGoneStatus(err error) bool {
+	if err == nil {
+		return false
+	}
+	var status *catalogStatusError
+	if errors.As(err, &status) {
+		return status.status == http.StatusGone
+	}
+	return strings.Contains(err.Error(), "HTTP 410")
+}
+
 func (d *Downloader) catalogResponseError(request *http.Request, response *http.Response, body []byte) error {
 	reason := catalogResponseBlockReason(response, body)
 	if d.limiter != nil && reason != "" && response.StatusCode >= 200 && response.StatusCode < 300 {
@@ -70,10 +95,7 @@ func (d *Downloader) catalogResponseError(request *http.Request, response *http.
 		}
 		d.limiter.mu.Unlock()
 	}
-	if reason != "" {
-		return fmt.Errorf("%s HTTP %d：%s", host, response.StatusCode, reason)
-	}
-	return fmt.Errorf("%s HTTP %d", host, response.StatusCode)
+	return &catalogStatusError{host: host, status: response.StatusCode, reason: reason}
 }
 
 type requestLimiter struct {
@@ -248,7 +270,7 @@ func (d *Downloader) doPreparedCatalogRequest(request *http.Request, timeout tim
 		timeout = 8 * time.Second
 		// 黄果剧场（huangguoai.fit）经 Cloudflare，直连响应常需 10~25 秒；
 		// 按后台 8 秒上限会稳定误判超时，这里单独放宽。
-		if strings.HasSuffix(strings.ToLower(request.URL.Hostname()), "huangguoai.fit") {
+		if host := strings.ToLower(request.URL.Hostname()); strings.HasSuffix(host, "huangguoai.fit") || strings.HasSuffix(host, "huangguoai.world") {
 			timeout = 25 * time.Second
 		}
 	}
