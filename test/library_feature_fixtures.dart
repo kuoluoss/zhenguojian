@@ -22,20 +22,20 @@ class LibraryFeatureRepository extends FixtureRepository {
   int? failChunkStartingAt;
 
   static const first = Drama(
-    id: 'hongguo:one',
-    source: 'hongguo',
+    id: 'huangdou:one',
+    source: 'huangdou',
     title: '合成一号',
     episodes: 2,
   );
   static const second = Drama(
-    id: 'hongguo:two',
-    source: 'hongguo',
+    id: 'huangdou:two',
+    source: 'huangdou',
     title: '合成二号',
     episodes: 2,
   );
 
   LibraryFeatureRepository() {
-    cachedPages['hongguo'] = CatalogPage(
+    cachedPages['huangdou'] = CatalogPage(
       [first, second],
       fresh: true,
       page: 3,

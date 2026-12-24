@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fixtures.dart';
 import 'player_fixtures.dart';
 
-const _a = Drama(id: 'hongguo:1', source: 'hongguo', title: '甲剧', episodes: 3);
+const _a = Drama(id: 'huangdou:1', source: 'huangdou', title: '甲剧', episodes: 3);
 
 class _Repo extends FixtureRepository {
   final resolves = <String>[];

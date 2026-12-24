@@ -49,7 +49,7 @@ func parseHuangguoSortDetail(body, pageURL string, patch Drama) (Drama, error) {
 				continue
 			}
 			actual, err := url.Parse(firstNonEmpty(row.URL, row.ID))
-			if err != nil || actual.Host != "" && !strings.EqualFold(actual.Host, expected.Host) && providerSourceForURL(actual.String()) != patch.Source || strings.TrimRight(actual.Path, "/") != strings.TrimRight(expected.Path, "/") || row.Name == "" || patch.Source == sourceHuangguoAI && huangguoTitleNeedsRepair(row.Name, patch.SourceID) {
+			if err != nil || actual.Host != "" && !strings.EqualFold(actual.Host, expected.Host) && providerSourceForURL(actual.String()) != patch.Source || strings.TrimRight(actual.Path, "/") != strings.TrimRight(expected.Path, "/") || row.Name == "" || huangguoTitleNeedsRepair(row.Name, patch.SourceID) {
 				continue
 			}
 			matched = true
@@ -82,7 +82,7 @@ func parseHuangguoSortDetail(body, pageURL string, patch Drama) (Drama, error) {
 	if patch.OnlineDate == "" && strings.Contains(meta, "上线") {
 		patch.OnlineDate = providerReleaseDate(firstMatchText(reDateText, meta))
 	}
-	if patch.Source == sourceHuangguoAI {
+	if patch.Source == sourceHuangguoVideo {
 		episode := firstNonEmpty(extractAttr(metaBlock, "data-ep-base"), meta)
 		if count := episodeIndex(episode, 0); count > 0 {
 			patch.TotalEpisode, patch.EpisodeCount = count, count

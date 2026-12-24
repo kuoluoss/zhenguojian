@@ -5,16 +5,19 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
 import 'background_downloads.dart';
 import 'core_bridge.dart';
 import 'local_store.dart';
 import 'media_pipeline.dart';
 import 'models.dart';
+import 'public_store.dart';
 
 part 'media_merge_queue.dart';
 part 'media_merge.dart';
 part 'media_exports.dart';
+part 'finished_publisher.dart';
 
 class LocalMediaItem {
   LocalMediaItem({
@@ -164,6 +167,11 @@ class MediaLibrary extends ChangeNotifier {
   List<LocalMediaItem> _items = [];
   final _skipped = <String>{};
   bool busy = false, _checking = false, _cancelled = false, _suspended = false;
+  bool _pumping = false, _migrating = false, _publicPermissionRequested = false;
+  Timer? _pumpTimer;
+  String publicError = '';
+  String migrationStatus = '';
+  DateTime _migrationRetryAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool get suspended => _suspended;
   set suspended(bool value) {
     _suspended = value;
@@ -196,12 +204,22 @@ class MediaLibrary extends ChangeNotifier {
         store,
         automaticWorker: true,
       );
-      library._automatic = automatic;
+    library._automatic = automatic;
       library._timer = Timer.periodic(
         const Duration(seconds: 8),
         (_) => unawaited(automatic.maybeExport()),
       );
     }
+  }
+
+  /// 后台成品化轮询：应用前台时每 4 秒检查一次下载完成的分集。
+  void startFinishedPump() {
+    _pumpTimer?.cancel();
+    _pumpTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!busy && !_disposed && !_suspended && store.canDownload) {
+        unawaited(pumpFinished());
+      }
+    });
   }
 
   List<LocalMediaItem> get items =>
@@ -217,6 +235,35 @@ class MediaLibrary extends ChangeNotifier {
     final file = path.join(root!, item.file);
     if (!path.isWithin(root!, file)) throw AppFailure('媒体路径无效');
     return file;
+  }
+
+  /// 本地播放计划：已成品化的分集直接读公共目录的成品（或 Android 8–9 的公共路径）；
+  /// 公共成品被删时通知 Go 核心重新下载。旧私有分集回退到原有本地计划。
+  Future<PlaybackPlan?> localPlaybackPlan(Drama drama, Episode episode) async {
+    if (Platform.isAndroid && !store.canDownload) {
+      throw AppFailure('当前用户仅支持在线观看');
+    }
+    final jobs = await repository.downloads();
+    final job = jobs.where((j) => j.drama.id == drama.id && j.episode.number == episode.number).firstOrNull;
+    if (job != null && job.finished) {
+      final uri = job.publicUri.isNotEmpty ? job.publicUri : job.publicPath;
+      if (uri.startsWith('content://')) {
+        final file = PublicStoreFile(uri: uri, relative: '${job.publicFolder}/${job.publicFile}', size: job.publicBytes, modified: 0);
+        final info = await PublicStore.probe(file);
+        if (info != null) {
+          return PlaybackPlan(url: uri, local: true, quality: job.actualQuality, jobId: job.id, publicPath: uri, publicBytes: job.publicBytes);
+        }
+      } else if (uri.startsWith('file://') || uri.startsWith('/')) {
+        final local = uri.startsWith('file://') ? Uri.parse(uri).toFilePath() : uri;
+        final stat = await File(local).exists() ? await File(local).stat() : null;
+        if (stat != null && stat.type == FileSystemEntityType.file && stat.size > 0) {
+          return PlaybackPlan(url: uri, local: true, quality: job.actualQuality, jobId: job.id, publicPath: local, publicBytes: job.publicBytes);
+        }
+      }
+      await repository.requeueFinished(job.id);
+      throw AppFailure('公共下载目录中的成品已不存在，正在重新下载，请稍候', code: 'local_media');
+    }
+    return repository.rawLocalPlayback(drama, episode);
   }
 
   Future<void> reload({bool duringTask = false}) async {
@@ -404,6 +451,33 @@ class MediaLibrary extends ChangeNotifier {
     ]);
   }
 
+  /// 导出/合并读取已成品化分集的输入路径：公共目录成品需先取回私有缓存。
+  Future<String> materializedPublic(String uri) async {
+    if (!uri.startsWith('content://')) return uri;
+    final support = await getApplicationSupportDirectory();
+    final directory = Directory(path.join(support.path, 'public-cache'));
+    await directory.create(recursive: true);
+    final digest = sha256.convert(utf8.encode(uri)).toString().substring(0, 16);
+    final target = path.join(directory.path, '$digest.mkv');
+    final existing = File(target);
+    if (await existing.exists() && await existing.length() > 0) return target;
+    final partial = '$target.part';
+    try {
+      final result = await PublicStore.copyOut(uri, partial);
+      if (result != 'ok') throw AppFailure('读取公共目录成品失败');
+    } catch (_) {
+      try { await File(partial).delete(); } catch (_) {}
+      rethrow;
+    }
+    final partialFile = File(partial);
+    if (!await partialFile.exists() || await partialFile.length() <= 0) {
+      throw AppFailure('公共目录成品不可读，可能已被删除');
+    }
+    if (await existing.exists()) await existing.delete();
+    await partialFile.rename(target);
+    return target;
+  }
+
   Future<MediaProbe> _prepare(
     DownloadJob job,
     String destination,
@@ -416,19 +490,20 @@ class MediaLibrary extends ChangeNotifier {
     if (plan == null || !plan.local) {
       throw AppFailure('第 ${job.episode.number} 集尚未完整下载');
     }
+    final inputPath = await materializedPublic(plan.url);
     status = '读取第 ${job.episode.number} 集';
     notifyListeners();
     final input = <String>[];
     if (plan.decryptionKey.isNotEmpty) {
       input.addAll(['-decryption_key', plan.decryptionKey]);
     }
-    if (path.extension(plan.url).toLowerCase() == '.m3u8') {
+    if (path.extension(inputPath).toLowerCase() == '.m3u8') {
       input.addAll(['-allowed_extensions', 'ALL', '-extension_picky', '0']);
     }
     await executor.run([
       ...input,
       '-i',
-      plan.url,
+      inputPath,
       '-map',
       '0:v:0',
       '-map',
@@ -477,7 +552,8 @@ class MediaLibrary extends ChangeNotifier {
         if (automatic && _skipped.contains(job.id)) continue;
         final existing = _items.where((item) => item.id == id).firstOrNull;
         if (existing?.sourceVersion == _sourceVersion(job) &&
-            await File(fileFor(existing!)).exists()) {
+            await File(fileFor(existing!)).exists() &&
+            await _publicStillThere(job)) {
           if (!automatic) {
             await _exportMetadata(job, File(fileFor(existing)));
           }
@@ -551,17 +627,30 @@ class MediaLibrary extends ChangeNotifier {
             .firstOrNull;
         if (item == null ||
             item.sourceVersion != _sourceVersion(job) ||
-            !await File(fileFor(item)).exists()) {
+            !await File(fileFor(item)).exists() ||
+            !await _publicStillThere(job)) {
           pending.add(job);
         }
       }
       if (pending.isNotEmpty) await exportJobs(pending, automatic: true);
     } catch (failure) {
+      if (failure.toString().contains('已有本地任务正在运行')) return;
       _retryAfter = DateTime.now().add(const Duration(minutes: 2));
       error = failure.toString();
     } finally {
       _checking = false;
     }
+  }
+
+  Future<bool> _publicStillThere(DownloadJob job) async {
+    if (!Platform.isAndroid) return true;
+    final current = (await repository.downloads()).where((j) => j.id == job.id).firstOrNull;
+    if (current == null) return true;
+    if (!current.finished) return false;
+    if (current.publicUri.startsWith('content://')) {
+      return await PublicStore.probe(PublicStoreFile(uri: current.publicUri, relative: current.publicFile, size: current.publicBytes, modified: 0)) != null;
+    }
+    return await File(current.publicPath).exists();
   }
 
   Future<void> remove(LocalMediaItem selected) async {
@@ -589,6 +678,7 @@ class MediaLibrary extends ChangeNotifier {
     _disposed = true;
     _cancelled = true;
     _timer?.cancel();
+    _pumpTimer?.cancel();
     _merges?.dispose();
     store.removeListener(_accessChanged);
     _automatic?.dispose();

@@ -9,9 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fixtures.dart';
 import 'player_fixtures.dart';
 
-const _a = Drama(id: 'hongguo:1', source: 'hongguo', title: '甲剧', episodes: 3);
-const _b = Drama(id: 'hongguo:2', source: 'hongguo', title: '乙剧', episodes: 3);
-const _c = Drama(id: 'hongguo:3', source: 'hongguo', title: '丙剧', episodes: 3);
+const _a = Drama(id: 'huangdou:1', source: 'huangdou', title: '甲剧', episodes: 3);
+const _b = Drama(id: 'huangdou:2', source: 'huangdou', title: '乙剧', episodes: 3);
+const _c = Drama(id: 'huangdou:3', source: 'huangdou', title: '丙剧', episodes: 3);
 
 /// 记录 preload / resolve / release 的顺序，用于判定"预加载是否被复用"。
 class _Repo extends FixtureRepository {
@@ -23,6 +23,13 @@ class _Repo extends FixtureRepository {
   Future<CatalogPage> recommendations(
     String genre, {
     bool more = false,
+    bool force = false,
+  }) async => CatalogPage(const [_a, _b, _c]);
+
+  @override
+  Future<CatalogPage> feedCatalog(
+    String source, {
+    int page = 1,
     bool force = false,
   }) async => CatalogPage(const [_a, _b, _c]);
 
@@ -140,8 +147,7 @@ void main() {
 
     // 推进到接近结束，触发"连播下一部"预加载。
     for (final p in platforms) {
-      p.state = p.state.copyWith(position: const Duration(seconds: 90));
-      p.positionController.add(const Duration(seconds: 90));
+      p.reportPosition(const Duration(seconds: 90));
     }
     await _pump(tester, 80);
 
@@ -217,8 +223,7 @@ void main() {
     await _pump(tester, 80);
 
     for (final p in platforms) {
-      p.state = p.state.copyWith(position: const Duration(seconds: 90));
-      p.positionController.add(const Duration(seconds: 90));
+      p.reportPosition(const Duration(seconds: 90));
     }
     await _pump(tester, 80);
     expect(repo.preloads, contains('甲剧2'), reason: '应预加载第 2 集');
@@ -251,8 +256,7 @@ void main() {
     // 合成播放器时长固定 2 分钟 → 25% = 30 秒。
     // 推到 40 秒（>25%，但远未过半），旧逻辑**不会**预载。
     for (final p in platforms) {
-      p.state = p.state.copyWith(position: const Duration(seconds: 40));
-      p.positionController.add(const Duration(seconds: 40));
+      p.reportPosition(const Duration(seconds: 40));
     }
     await _pump(tester, 80);
 

@@ -2,52 +2,12 @@ package core
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 )
-
-func TestHongguoBackupAddressesAndCodecAlternatives(t *testing.T) {
-	media, err := selectHongguoAppMedia(map[string]any{"video_list": []any{
-		map[string]any{"main_url": "https://media.test/hevc.mp4", "video_meta": map[string]any{"codec_type": "hevc", "definition": "1080p"}},
-		map[string]any{
-			"main_url":    base64.StdEncoding.EncodeToString([]byte("https://media.test/main.mp4?token=a%2Fb")),
-			"backup_url":  "https://backup.test/main.mp4?token=unchanged",
-			"backup_urls": []any{"https://backup.test/main.mp4?token=unchanged", "file:///invalid", "https://third.test/main.mp4"},
-			"video_meta":  map[string]any{"codec_type": "h264", "definition": "1080p"},
-		},
-		map[string]any{"main_url": "https://media.test/low.mp4", "video_meta": map[string]any{"codec_type": "h264", "definition": "720p"}},
-		map[string]any{"main_url": "https://media.test/unsupported.mp4", "backup_url": "https://backup.test/unsupported.mp4", "video_meta": map[string]any{"codec_type": "bytevc2", "definition": "2160p"}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	choices := nativePlaybackChoices(media, 0)
-	var addresses []string
-	for _, option := range choices.media {
-		addresses = append(addresses, option.URL)
-	}
-	want := []string{
-		"https://media.test/main.mp4?token=a%2Fb", "https://backup.test/main.mp4?token=unchanged",
-		"https://third.test/main.mp4", "https://media.test/hevc.mp4", "https://media.test/low.mp4",
-	}
-	if !reflect.DeepEqual(addresses, want) || !reflect.DeepEqual(choices.qualities, []int{1080, 720}) {
-		t.Fatalf("wrong fallback order: %+v; qualities=%v", addresses, choices.qualities)
-	}
-	if selected := nativePlaybackChoices(media, 1080); len(selected.media) != 4 {
-		t.Fatal("manual quality must preserve its backup codecs and exclude lower quality")
-	}
-	if selected := nativePlaybackChoices(media, 720); len(selected.media) != 1 || selected.media[0].Quality != 720 {
-		t.Fatal("manual 720p selection changed")
-	}
-	if selected := nativePlaybackChoices(media, 2160); len(selected.media) != len(want) {
-		t.Fatal("an unavailable quality should use the episode's available routes")
-	}
-}
 
 func TestNativePlaybackFallbackPreservesKeysAndReleasesOnlyOldSession(t *testing.T) {
 	engine, err := newNativeEngine(t.TempDir())
@@ -65,7 +25,7 @@ func TestNativePlaybackFallbackPreservesKeysAndReleasesOnlyOldSession(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.URL != second.URL || next.Headers["Referer"] != second.Referer || next.Key != "66656463626139383736353433323130" || next.RouteIndex != 1 || next.Session == plan.Session {
+	if !strings.HasPrefix(next.URL, "http://127.0.0.1:") || !strings.HasSuffix(next.URL, ".mp4") || next.URL == plan.URL || next.Headers["Referer"] != second.Referer || next.Key != "66656463626139383736353433323130" || next.RouteIndex != 1 || next.RouteCount != 2 || next.Session == plan.Session {
 		t.Fatalf("alternate route lost its credentials: %+v", next)
 	}
 	engine.nativeReleasePlayback(plan.Session)

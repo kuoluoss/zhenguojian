@@ -25,12 +25,12 @@ class SourceSite {
   static const hongguo = SourceSite('hongguo', '红果', '短剧 · 漫剧 · AI 剧');
   static const languo = SourceSite('languo', '蓝果', '男同短剧 · GV');
   static const knownValues = [
-    hongguo,
     SourceSite('huangdou', '黄豆', '精选短剧'),
     SourceSite('huangju', '黄剧', '热门 · 最新 · 分类短剧'),
     SourceSite('huangguo-video', '黄果剧场', '视频剧集'),
     SourceSite('huangguoai', '黄果 AI', 'AI 短剧'),
     SourceSite('cloudfront', '黄果旧版', '旧 API 剧库'),
+    hongguo,
     languo,
   ];
   static const values = allSourcesEnabled
@@ -117,7 +117,7 @@ class Drama {
 
   factory Drama.fromJson(Map<String, dynamic> json) => Drama(
     id: json['id'] as String? ?? '',
-    source: json['source'] as String? ?? 'hongguo',
+    source: json['source'] as String? ?? 'huangdou',
     sourceId: json['sourceId'] as String? ?? '',
     title: json['title'] as String? ?? '短剧',
     description: json['description'] as String? ?? '',
@@ -267,6 +267,12 @@ class PlaybackPlan {
     this.routeIndex = 0,
     this.routeCount = 1,
     this.local = false,
+    this.jobId = '',
+    this.publicPath = '',
+    this.publicBytes = 0,
+    this.publicUri = '',
+    this.publicFolder = '',
+    this.publicFile = '',
   });
   final String url;
   final Map<String, String> headers;
@@ -279,10 +285,22 @@ class PlaybackPlan {
   final int routeIndex;
   final int routeCount;
   final bool local;
+  final String jobId;
+  final String publicPath;
+  final int publicBytes;
+  final String publicUri;
+  final String publicFolder;
+  final String publicFile;
   bool get hasAlternative => session.isNotEmpty && routeIndex + 1 < routeCount;
   factory PlaybackPlan.fromJson(Map<String, dynamic> json) => PlaybackPlan(
     url: json['url'] as String? ?? '',
     local: json['local'] == true,
+    jobId: json['jobId'] as String? ?? '',
+    publicPath: json['publicPath'] as String? ?? '',
+    publicBytes: intValue(json['publicBytes']),
+    publicUri: json['publicUri'] as String? ?? '',
+    publicFolder: json['publicFolder'] as String? ?? '',
+    publicFile: json['publicFile'] as String? ?? '',
     headers: (json['headers'] as Map? ?? {}).map(
       (key, value) => MapEntry(key.toString(), value.toString()),
     ),
@@ -346,10 +364,24 @@ class DownloadJob {
     this.created = 0,
     this.revision = 0,
     this.archived = false,
+    this.entry = '',
+    this.publicUri = '',
+    this.publicPath = '',
+    this.publicBytes = 0,
+    this.publicMime = '',
+    this.publicFolder = '',
+    this.publicFile = '',
   });
   final int created;
   final int revision;
   final bool archived;
+  final String entry;
+  final String publicUri;
+  final String publicPath;
+  final int publicBytes;
+  final String publicMime;
+  final String publicFolder;
+  final String publicFile;
   final String id;
   final Drama drama;
   final Episode episode;
@@ -361,6 +393,12 @@ class DownloadJob {
   final int actualQuality;
   final String error;
   bool get completed => state == 'completed';
+  bool get isFinished => state == 'completed' && publicPath.isNotEmpty;
+  bool get isHls => entry == 'index.m3u8';
+  bool get isDirect => entry == 'media.mp4';
+
+  /// 原始下载已删除、成品已到公共目录；公共成品丢失后自动重新下载。
+  bool get finished => publicPath.isNotEmpty;
   bool get active => state == 'queued' || state == 'downloading';
   bool get resumable => state == 'paused' || state == 'failed';
   String get stateLabel => switch (state) {
@@ -389,6 +427,13 @@ class DownloadJob {
     created: intValue(value['created']),
     revision: intValue(value['revision']),
     archived: value['archived'] == true,
+    entry: value['entry'] as String? ?? '',
+    publicUri: value['publicUri'] as String? ?? '',
+    publicPath: value['publicPath'] as String? ?? '',
+    publicBytes: intValue(value['publicBytes']),
+    publicMime: value['publicMime'] as String? ?? '',
+    publicFolder: value['publicFolder'] as String? ?? '',
+    publicFile: value['publicFile'] as String? ?? '',
   );
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,23 +27,23 @@ const hongguoVideoTabAPI = "https://api5-normal-sinfonlineb.fqnovel.com/reading/
 
 // hongguoVideoTabDevice video_tab 模式使用的客户端版本（与注册 body 一致）。
 var hongguoVideoTabDevice = map[string]string{
-	"aid":                   "8662",
-	"app_name":              "novelread",
-	"version_code":          "73932",
-	"version_name":          "7.3.9.32",
-	"manifest_version_code": "73932",
-	"update_version_code":   "73932",
-	"channel":               "update_64",
-	"device_platform":       "android",
-	"os":                    "android",
-	"ssmix":                 "a",
-	"device_type":           "25053RT47C",
-	"device_brand":          "Redmi",
-	"language":              "zh",
-	"os_api":                "36",
-	"os_version":            "16",
-	"resolution":            "1280*2772",
-	"dpi":                   "520",
+	"aid":                     "8662",
+	"app_name":                "novelread",
+	"version_code":            "73932",
+	"version_name":            "7.3.9.32",
+	"manifest_version_code":   "73932",
+	"update_version_code":     "73932",
+	"channel":                 "update_64",
+	"device_platform":         "android",
+	"os":                      "android",
+	"ssmix":                   "a",
+	"device_type":             "25053RT47C",
+	"device_brand":            "Redmi",
+	"language":                "zh",
+	"os_api":                  "36",
+	"os_version":              "16",
+	"resolution":              "1280*2772",
+	"dpi":                     "520",
 	"ac":                      "wifi",
 	"host_abi":                "arm64-v8a",
 	"dragon_device_type":      "phone",
@@ -55,6 +56,10 @@ var hongguoVideoTabDevice = map[string]string{
 
 // hongguoVideoTabUserAgent video_tab 请求的 UA：版本号必须与 query 的 version_code 一致，
 // 与其它接口共用的 UA（73532）对不上会被上游判为参数非法。
+func hongguoReadingRequestHeader(ticketMillis int64) string {
+	return fmt.Sprintf("%d-%d", ticketMillis, rand.Int63n(2000000000))
+}
+
 func hongguoVideoTabUserAgent() string {
 	return strings.Replace(hongguoAppUserAgent, "73532", hongguoVideoTabDevice["version_code"], 1)
 }
@@ -103,7 +108,6 @@ func (d *Downloader) hongguoVideoTabModel(ctx context.Context, videoID string) (
 	for _, pair := range values {
 		appendPair(pair[0], pair[1])
 	}
-	appendPair("ts", strconv.FormatInt(khronos, 10))
 	appendPair("_rticket", strconv.FormatInt(ticket, 10))
 	query := strings.Join(parts, "&")
 
@@ -125,9 +129,13 @@ func (d *Downloader) hongguoVideoTabModel(ctx context.Context, videoID string) (
 		request.Header.Set(key, value)
 	}
 	request.Header.Set("x-tt-dt", "")
-	request.Header.Set("x-tt-store-region", "cn")
+	request.Header.Set("x-tt-store-region", "cn-sc")
 	request.Header.Set("x-tt-store-region-src", "did")
 	request.Header.Set("x-tt-request-tag", "t=0;n=0")
+	request.Header.Set("Authorization", "Bearer")
+	request.Header.Set("lc", "101")
+	request.Header.Set("x-vc-bdturing-sdk-version", "4.0.3.cn")
+	request.Header.Set("x-reading-request", hongguoReadingRequestHeader(ticket))
 
 	response, err := d.doPreparedCatalogRequest(request, 15*time.Second, nil)
 	if err != nil {

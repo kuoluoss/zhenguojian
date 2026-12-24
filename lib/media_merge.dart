@@ -129,18 +129,19 @@ extension MediaMergeOperations on MediaLibrary {
       if (plan == null || !plan.local) {
         throw AppFailure('第 ${job.episode.number} 集没有完整的本地文件');
       }
-      final stat = await File(plan.url).stat();
+      final materialized = await materializedPublic(plan.url);
+      final stat = await File(materialized).stat();
       sources.add([
         job.id,
         _sourceVersion(job),
         job.episode.number,
-        path.basename(plan.url),
+        path.basename(materialized),
         stat.size,
         stat.modified.microsecondsSinceEpoch,
         _mergeDigest(plan.decryptionKey),
       ]);
     }
-    final fingerprint = _mergeDigest(['merge-v3', sources]);
+    final fingerprint = _mergeDigest(['merge-v4', sources]);
     final checkpointFile = File(path.join(temporary.path, 'checkpoint.json'));
     var checkpoint = <String, dynamic>{
       'fingerprint': fingerprint,

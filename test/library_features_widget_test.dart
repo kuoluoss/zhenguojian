@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'library_feature_fixtures.dart';
+import 'player_fixtures.dart';
 
 void main() {
   const first = LibraryFeatureRepository.first;
@@ -94,8 +95,8 @@ void main() {
       await store.setFollowStatus(second, FollowStatus.watching);
       await store.refreshDrama(
         const Drama(
-          id: 'hongguo:one',
-          source: 'hongguo',
+          id: 'huangdou:one',
+          source: 'huangdou',
           title: '合成一号',
           episodes: 5,
         ),
@@ -135,13 +136,13 @@ void main() {
   testWidgets(
     'home update uses a shared source job then reloads stale cache without another catalog request',
     (tester) async {
-      viewport(tester, const Size(390, 844));
+      viewport(tester, const Size(420, 844));
       final store = await create();
       await store.toggleFavorite(first);
       final repository = LibraryFeatureRepository();
       await tester.pumpWidget(
         MaterialApp(
-          home: HomeScreen(repository: repository, store: store),
+          home: HomeScreen(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
         ),
       );
       await tester.pumpAndSettle();
@@ -149,23 +150,23 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('catalog-refresh')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('catalog-refresh')));
-      expect(repository.starts, ['hongguo:update']);
-      repository.cachedPages['hongguo'] = CatalogPage(
+      expect(repository.starts, ['huangdou:update']);
+      repository.cachedPages['huangdou'] = CatalogPage(
         [
           const Drama(
-            id: 'hongguo:one',
-            source: 'hongguo',
+            id: 'huangdou:one',
+            source: 'huangdou',
             title: '合成一号',
             episodes: 5,
           ),
           second,
-          const Drama(id: 'hongguo:new', source: 'hongguo', title: '新发现的合成剧'),
+          const Drama(id: 'huangdou:new', source: 'huangdou', title: '新发现的合成剧'),
         ],
         fresh: false,
         page: 4,
         hasMore: true,
       );
-      repository.statuses['hongguo'] = repository.finished('hongguo');
+      repository.statuses['huangdou'] = repository.finished('huangdou');
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(milliseconds: 150));
       await tester.pumpAndSettle();
@@ -193,7 +194,7 @@ void main() {
       final repository = LibraryFeatureRepository();
       await tester.pumpWidget(
         MaterialApp(
-          home: HomeScreen(repository: repository, store: store, initialTab: 1),
+          home: HomeScreen(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
         ),
       );
       await tester.pumpAndSettle();

@@ -387,9 +387,6 @@ class _LocalFileRepository extends AppRepository {
   final LocalMediaItem item;
   final String file;
 
-  @override
-  Future<void> applyUpstreamConfig(String text) async {}
-
   Future<PlaybackPlan> _plan() async {
     if (!store.canDownload || !store.allowsSource(item.drama.source)) {
       throw AppFailure('当前用户无权读取此视频');
@@ -402,6 +399,8 @@ class _LocalFileRepository extends AppRepository {
 
   @override
   Future<void> initialize() async {}
+  @override
+  Future<void> applyUpstreamConfig(String text) async {}
   @override
   Future<CatalogPage> catalog(
     String source, {

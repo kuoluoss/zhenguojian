@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -19,13 +20,13 @@ def dart_defines(*values):
 
 
 class AppBuildTests(unittest.TestCase):
-    def test_omitted_or_unknown_flag_keeps_hongguo_only(self):
+    def test_omitted_or_unknown_flag_keeps_all_sources(self):
         for encoded in ['', dart_defines('EDITION=unknown'), dart_defines('OTHER=true')]:
             variant = BuildVariant.from_dart_defines(encoded)
-            self.assertFalse(variant.all_sources)
-            self.assertEqual(variant.edition, 'hongguo')
-            self.assertEqual(variant.name, '红果鉴')
-            self.assertEqual(variant.slug, 'hongguojian')
+            self.assertTrue(variant.all_sources)
+            self.assertEqual(variant.edition, 'all')
+            self.assertEqual(variant.name, '真果鉴')
+            self.assertEqual(variant.slug, 'zhenguojian')
 
     def test_all_edition_decodes_among_other_flutter_defines(self):
         variant = BuildVariant.from_dart_defines(dart_defines(
@@ -47,9 +48,9 @@ class AppBuildTests(unittest.TestCase):
 
     def test_each_edition_has_its_own_name_and_slug(self):
         for edition, name, slug in [
-            ('hongguo', '红果鉴', 'hongguojian'),
             ('all', '真果鉴', 'zhenguojian'),
             ('languo', '蓝果鉴', 'languojian'),
+            ('hongguo', '红果鉴', 'hongguojian'),
         ]:
             variant = BuildVariant(edition)
             self.assertEqual(variant.name, name)
@@ -99,13 +100,14 @@ class AppBuildTests(unittest.TestCase):
     def test_android_and_windows_propagate_one_edition_to_core_flutter_and_package(self):
         root = Path(__file__).resolve().parent
         for target in ['android', 'windows']:
-            for edition in ['hongguo', 'all', 'languo']:
+            for edition in ['all', 'languo', 'hongguo']:
                 with self.subTest(target=target, edition=edition):
                     script = root / f'build_{target}.py'
                     arguments = [str(script), '--edition', edition]
                     with mock.patch.object(sys, 'argv', arguments), \
                             mock.patch.dict(os.environ, {'PATH': '/tools'}, clear=True), \
                             mock.patch('shutil.which', return_value='/tools/flutter'), \
+                            mock.patch('platform.system', return_value='Windows'), \
                             mock.patch('subprocess.run') as run:
                         runpy.run_path(str(script), run_name='__main__')
                     calls = [call.args[0] for call in run.call_args_list]
@@ -118,6 +120,27 @@ class AppBuildTests(unittest.TestCase):
                     self.assertIn(edition, package)
                     self.assertIn('--dart-define=EDITION=' + edition, flutter)
                     self.assertIn('core.buildEdition=' + edition, BuildVariant(edition).linker_flags)
+                    variant = BuildVariant(edition)
+                    self.assertIn('--build-name', flutter)
+                    self.assertIn(variant.version_name, flutter)
+                    self.assertIn('--build-number', flutter)
+                    self.assertIn(str(variant.build_number), flutter)
+                    self.assertIn('--dart-define=APP_VERSION=' + variant.full_version, flutter)
+
+    def test_version_ledger_covers_every_edition_with_independent_numbers(self):
+        ledger = json.loads((Path(__file__).resolve().parent.parent / 'versions.json').read_text(encoding='utf-8'))
+        self.assertEqual(set(ledger), {BuildVariant(edition).slug for edition in ['all', 'languo', 'hongguo']})
+        combinations = set()
+        for edition in ['all', 'languo', 'hongguo']:
+            variant = BuildVariant(edition)
+            record = ledger[variant.slug]
+            self.assertRegex(record['version'], r'^\d+\.\d+\.\d+$')
+            self.assertIsInstance(record['build'], int)
+            self.assertGreater(record['build'], 0)
+            self.assertEqual(variant.full_version, f"{record['version']}+{record['build']}")
+            self.assertEqual(variant.version_arguments, ['--build-name', record['version'], '--build-number', str(record['build'])])
+            combinations.add(variant.full_version)
+        self.assertEqual(len(combinations), 3)
 
 
 if __name__ == '__main__':

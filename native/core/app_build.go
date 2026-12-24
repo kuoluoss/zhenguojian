@@ -3,10 +3,9 @@ package core
 import "errors"
 
 // buildEdition 由链接参数注入，取值：
-//   - "hongguo"：红果鉴，只含红果；
 //   - "all"：真果鉴，含全部站源（含蓝果）；
 //   - "languo"：蓝果鉴，只含蓝果。
-var buildEdition = "hongguo"
+var buildEdition = "all"
 
 // EnableAllSources 供本地探针启用全部站源（App 构建时由链接参数注入）。
 func EnableAllSources() { buildEdition = "all" }
@@ -24,7 +23,7 @@ func nativeSourceAvailable(source string) bool {
 	case "languo":
 		return source == sourceLanguo
 	default:
-		return source == sourceHongguo
+		return source == sourceHongguo || isHuangguoProviderSource(source)
 	}
 }
 

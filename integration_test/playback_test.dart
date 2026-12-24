@@ -24,16 +24,16 @@ class DeviceFixtureRepository extends AppRepository {
   final resolved = <int>[];
   final released = <String>[];
   static const drama = Drama(
-    id: 'hongguo:700001',
-    source: 'hongguo',
+    id: 'huangdou:700001',
+    source: 'huangdou',
     title: '设备播放验证',
     episodes: 3,
   );
 
   @override
-  Future<void> applyUpstreamConfig(String text) async {}
-  @override
   Future<void> initialize() => native.initialize();
+  @override
+  Future<void> applyUpstreamConfig(String text) async {}
   @override
   Future<CatalogPage> cached(String source, {String category = ''}) async =>
       CatalogPage([]);
@@ -57,7 +57,7 @@ class DeviceFixtureRepository extends AppRepository {
     }.entries)
       Episode({
         'id': '${entry.key}',
-        'source': 'hongguo',
+        'source': 'huangdou',
         'currentEpisode': entry.key,
         'title': '第${entry.key}集',
         'videoUrl': '$fixtureBase/${entry.value}',
@@ -265,9 +265,9 @@ void main() {
         .watched(DeviceFixtureRepository.drama.id)!
         .episode;
     if (const bool.fromEnvironment('CHECK_LIVE_CATALOG')) {
-      final catalog = await repository.native.catalog('hongguo');
+      final catalog = await repository.native.catalog('huangdou');
       expect(catalog.items, isNotEmpty);
-      binding.reportData!['hongguoCatalogCount'] = catalog.items.length;
+      binding.reportData!['huangdouCatalogCount'] = catalog.items.length;
     }
   }, timeout: const Timeout(Duration(minutes: 4)));
 
@@ -496,8 +496,8 @@ void main() {
       await preferences.setBool('autoExport', false);
       final store = LocalStore(preferences);
       const drama = Drama(
-        id: 'hongguo:700009',
-        source: 'hongguo',
+        id: 'huangdou:700009',
+        source: 'huangdou',
         title: '后台下载合成验证',
         episodes: 1,
       );

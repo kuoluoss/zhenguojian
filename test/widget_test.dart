@@ -1,16 +1,19 @@
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/main.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/remote_widgets.dart';
 import 'package:duanju_app/app_build.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fixtures.dart';
+import 'player_fixtures.dart';
 
 void main() {
-  Future<LocalStore> store() async {
-    SharedPreferences.setMockInitialValues({});
+  Future<LocalStore> store({String? initialSource}) async {
+    initialSource ??= allSourcesEnabled ? 'huangdou' : 'languo';
+    SharedPreferences.setMockInitialValues({'source': initialSource});
     return LocalStore(await SharedPreferences.getInstance());
   }
 
@@ -24,17 +27,12 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final repository = FixtureRepository();
       final local = await store();
-      await tester.pumpWidget(DuanjuApp(repository: repository, store: local));
+      await tester.pumpWidget(DuanjuApp(repository: repository, store: local, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('VIP：隐藏'), findsNothing);
       expect(find.text('测试短剧'), findsOneWidget);
       if (allSourcesEnabled) {
-        await tester.tap(find.byKey(const ValueKey('source-switch')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('黄豆'));
-        await tester.pumpAndSettle();
-        expect(find.text('会员测试剧'), findsNothing);
         expect(find.byTooltip('VIP：隐藏'), findsOneWidget);
+        expect(find.text('会员测试剧'), findsNothing);
         await tester.tap(find.byTooltip('VIP：隐藏'));
         await tester.pumpAndSettle();
         expect(find.byTooltip('VIP：显示'), findsOneWidget);
@@ -42,6 +40,7 @@ void main() {
         await tester.tap(find.byTooltip('VIP：显示'));
         await tester.pumpAndSettle();
       } else {
+        expect(find.byTooltip('VIP：隐藏'), findsNothing);
         expect(find.text('黄豆'), findsNothing);
       }
       expect(find.text('会员测试剧'), findsNothing);
@@ -49,7 +48,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(repository.detailCalls, 1);
       expect(find.byKey(const ValueKey('episode-2')), findsOneWidget);
-      await tester.tap(find.byTooltip('加入追剧'));
+      await tester.tap(find.byTooltip('追剧与观看状态'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, '在看'));
       await tester.pumpAndSettle();
       expect(local.isFavorite(FixtureRepository.free.id), isTrue);
       for (final episode in [1, 2]) {
@@ -63,15 +64,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('继续第 $episode 集'), findsOneWidget);
+        expect(find.text('继续播放 · 第 $episode 集'), findsOneWidget);
         for (final number in [1, 2]) {
-          final button = tester.widget<OutlinedButton>(
+          final button = tester.widget<RemoteEpisodeButton>(
             find.byKey(ValueKey('episode-$number')),
           );
-          expect(
-            button.style?.backgroundColor?.resolve({}),
-            number == episode ? isNotNull : isNull,
-          );
+          expect(button.current, number == episode);
         }
       }
       await local.clearHistory();
@@ -84,7 +82,7 @@ void main() {
   testWidgets('failed catalog can be retried', (tester) async {
     final repository = FixtureRepository()..fail = true;
     await tester.pumpWidget(
-      DuanjuApp(repository: repository, store: await store()),
+      DuanjuApp(repository: repository, store: await store(), initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
     );
     await tester.pumpAndSettle();
     expect(find.text('暂时无法加载'), findsOneWidget);
@@ -98,14 +96,14 @@ void main() {
     tester,
   ) async {
     final repository = FixtureRepository();
-    repository.cachedPages['hongguo'] = CatalogPage(
+    repository.cachedPages['huangdou'] = CatalogPage(
       [FixtureRepository.free],
       fresh: true,
       page: 3,
       hasMore: true,
     );
     await tester.pumpWidget(
-      DuanjuApp(repository: repository, store: await store()),
+      DuanjuApp(repository: repository, store: await store(), initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
     );
     await tester.pumpAndSettle();
     expect(find.text('测试短剧'), findsOneWidget);
@@ -121,7 +119,7 @@ void main() {
     await tester.tap(find.text('加载更多'));
     await tester.pumpAndSettle();
     expect(repository.pages, [4]);
-    await tester.tap(find.byTooltip('更新当前站源'));
+    await tester.tap(find.byTooltip('更新剧库'));
     await tester.pumpAndSettle();
     expect(repository.pages, [4, 1]);
     expect(repository.forced, [false, true]);
@@ -132,15 +130,15 @@ void main() {
     tester,
   ) async {
     final repository = FixtureRepository()..fail = true;
-    repository.cachedPages['hongguo'] = CatalogPage([FixtureRepository.free]);
+    repository.cachedPages['huangdou'] = CatalogPage([FixtureRepository.free]);
     await tester.pumpWidget(
-      DuanjuApp(repository: repository, store: await store()),
+      DuanjuApp(repository: repository, store: await store(), initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
     );
     await tester.pumpAndSettle();
     expect(find.text('测试短剧'), findsOneWidget);
     expect(find.text('合成网络错误'), findsOneWidget);
     expect(find.text('暂时无法加载'), findsNothing);
-    expect(repository.requests, ['hongguo']);
+    expect(repository.requests, ['huangdou']);
     expect(tester.takeException(), isNull);
   });
 

@@ -20,8 +20,20 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var pendingStoragePermission: MethodChannel.Result? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4107) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingStoragePermission?.success(granted)
+            pendingStoragePermission = null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BackgroundStorageListener.ensureRegistered(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
@@ -30,14 +42,37 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duanju/storage")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "ensurePublicStoragePermission") {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                        checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                    } else {
+                        pendingStoragePermission = result
+                        requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 4107)
+                    }
+                } else {
+                    PublicStore(this).onMethodCall(call, result)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duanju/device")
             .setMethodCallHandler { call, result ->
                 if (call.method == "deviceInfo") {
                     val mode = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
                     val television = mode.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
                         packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                    val version = packageManager.getPackageInfo(packageName, 0).versionName
-                    result.success(mapOf("television" to television, "version" to version))
+                    val packageInfo = packageManager.getPackageInfo(packageName, 0)
+                    val version = packageInfo.versionName
+                    val buildNumber = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        packageInfo.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageInfo.versionCode.toLong()
+                    }
+                    result.success(mapOf("television" to television, "version" to version,
+                        "buildNumber" to buildNumber))
                 } else if (call.method == "systemProxy") {
                     val connection = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                     val proxy = connection.defaultProxy

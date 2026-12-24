@@ -48,6 +48,8 @@ const (
 	hongguoPlaybackModeAppRequest = "app-request"
 	// 0.7.19：video_tab GET + 真实 551 Argus/Ladon 签名（当前主路径）。
 	hongguoPlaybackModeVideoTab = "video-tab"
+	// 0.9.6：V5 签名单集接口（video_model/v1）。
+	hongguoPlaybackModeV5Single = "v5-single"
 )
 
 // hongguoPlaybackLastAppRequestErr 记录详情同构路径的失败原因（仅用于报错拼接）。
@@ -200,7 +202,14 @@ func (downloader *Downloader) hongguoPlaybackCandidateOrder() []hongguoPlaybackC
 
 // hongguoPlaybackModel 按组合矩阵取某集的 video_model（含换身份、换域、退避）。
 func (downloader *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (map[string]any, error) {
-	// 0.7.19 主路径：video_tab GET + 真实 551 Argus/Ladon 签名 + 每次 fresh 身份。
+	// 0.9.6 主路径：V5 签名单集接口（2026-12-24 起；旧接口只返回 200 空体）。
+	if model, err := downloader.hongguoV5SingleModel(ctx, videoID); err == nil {
+		downloader.saveHongguoPlaybackPref(hongguoPlaybackPreference{Mode: hongguoPlaybackModeV5Single})
+		return model, nil
+	} else {
+		hongguoPlaybackLastAppRequestErr = err
+	}
+	// 旧主路径：video_tab GET + 真实 551 Argus/Ladon 签名 + 每次 fresh 身份。
 	//
 	// 这是 2026-11-11 起播放全空的真正修复：旧 sign6 的 x-argus / x-ladon
 	// 只是 le32/be32(khronos) 的时间戳占位，不是上游校验的真实签名；

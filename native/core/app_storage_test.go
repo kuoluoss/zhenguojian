@@ -14,7 +14,7 @@ func storageFixture(t *testing.T) (*nativeEngine, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(engine.downloads.close)
-	id := nativeDownloadID("hongguo:70001", 1)
+	id := nativeDownloadID("languo:70001", 1)
 	manager := engine.downloads
 	if err := os.MkdirAll(filepath.Join(manager.root, id), 0700); err != nil {
 		t.Fatal(err)
@@ -23,7 +23,7 @@ func storageFixture(t *testing.T) (*nativeEngine, string) {
 		t.Fatal(err)
 	}
 	manager.jobs[id] = &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
-		ID: id, Index: 1, Drama: nativeDrama{ID: "hongguo:70001", Source: "hongguo"},
+		ID: id, Index: 1, Drama: nativeDrama{ID: "languo:70001", Source: "languo"},
 		State: "completed", Bytes: 15}, File: "media.mp4"}
 	if err := manager.saveLocked(); err != nil {
 		t.Fatal(err)

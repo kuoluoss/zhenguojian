@@ -140,9 +140,11 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 	if err != nil || !isProviderHTTPMediaURL(client.base) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return huangjuAPIResponse{}, errors.New("黄剧接口地址无效")
 	}
-	timeout := 15 * time.Second
+	// 黄剧接口首次连接常需要十几秒（实测 25 秒），后台任务原来只给 8 秒，
+	// 会直接 EOF 失败并让整轮更新中断。这里放宽到 25 秒，与站点实际响应时间匹配。
+	timeout := 25 * time.Second
 	if background, _ := ctx.Value(backgroundCatalogKey{}).(bool); background {
-		timeout = 8 * time.Second
+		timeout = 25 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -190,6 +192,24 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 		// 与目录请求一致：代理连不上时强制直连重试一次（用户开 VPN 也要能用）。
 		if proxy, proxyErr := d.proxyRouter.proxy(request); proxyErr == nil && proxy != nil {
 			response, err = transport.Do(request.Clone(context.WithValue(ctx, forceDirectKey{}, true)))
+		}
+	}
+	// 黄剧接口抖动严重：实测同一请求会在 0.8 秒成功与 40 秒超时之间来回跳，
+	// 单次失败不代表站点不可用。这里做 3 次指数退避重试，
+	// 让「一次抖动」不至于让整轮更新或整页拉取失败。
+	if err != nil && ctx.Err() == nil {
+		for retry := 0; retry < 3; retry++ {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(retry+1) * time.Second):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			response, err = transport.Do(request.Clone(ctx))
+			if err == nil {
+				break
+			}
 		}
 	}
 	if err != nil {

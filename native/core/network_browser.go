@@ -35,9 +35,13 @@ type huangguoBrowserTransport struct {
 func newHuangguoBrowserTransport(base http.RoundTripper, downloader *Downloader) *huangguoBrowserTransport {
 	// 浏览器指纹传输只服务旧站 huangguo.video（当时需要过 Cloudflare 与预览凭证）。
 	// 黄果剧场（huangguoai.fit）改用普通请求即可，实测浏览器指纹客户端反而全部超时。
-	configured, _ := url.Parse("https://huangguo.video")
+	configured, _ := url.Parse(downloader.providerBaseURL(sourceHuangguoVideo))
+	host := strings.ToLower(configured.Hostname())
+	if host == "" {
+		host = "huangguo.video"
+	}
 	transport := &huangguoBrowserTransport{
-		base: base, router: downloader.proxyRouter, host: configured.Host,
+		base: base, router: downloader.proxyRouter, host: host,
 		insecure: downloader.cfg.InsecureTLS, record: downloader.recordDiagnostic,
 		clients: make(map[string]browserHTTPClient),
 	}
@@ -48,7 +52,7 @@ func newHuangguoBrowserTransport(base http.RoundTripper, downloader *Downloader)
 func (transport *huangguoBrowserTransport) matches(request *http.Request) bool {
 	return (request.Method == http.MethodGet || request.Method == http.MethodHead) &&
 		(request.URL.Scheme == "http" || request.URL.Scheme == "https") &&
-		(strings.EqualFold(request.URL.Host, transport.host) || strings.EqualFold(request.URL.Hostname(), "huangguo.video"))
+		(strings.EqualFold(request.URL.Hostname(), transport.host) || strings.EqualFold(request.URL.Hostname(), "huangguo.video"))
 }
 
 func (transport *huangguoBrowserTransport) createClient(proxy string) (browserHTTPClient, error) {

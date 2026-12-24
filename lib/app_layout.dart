@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 export 'app_build.dart';
 
-const appVersion = '0.2.18';
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.0.0');
 
 ThemeData televisionTheme(ThemeData theme) {
   final colors = theme.colorScheme;
@@ -42,9 +42,14 @@ ThemeData televisionTheme(ThemeData theme) {
 }
 
 class AppDevice {
-  const AppDevice({this.television = false, this.version = appVersion});
+  const AppDevice({
+    this.television = false,
+    this.version = appVersion,
+    this.buildNumber = 0,
+  });
   final bool television;
   final String version;
+  final int buildNumber;
   static const channel = MethodChannel('duanju/device');
 
   static Future<AppDevice> detect() async {
@@ -56,6 +61,7 @@ class AppDevice {
       return AppDevice(
         television: data?['television'] == true,
         version: data?['version'] as String? ?? appVersion,
+        buildNumber: (data?['buildNumber'] as num?)?.toInt() ?? 0,
       );
     } on PlatformException {
       return const AppDevice();
@@ -70,10 +76,12 @@ class AppLayout extends InheritedWidget {
     super.key,
     required this.television,
     this.version = appVersion,
+    this.buildNumber = 0,
     required super.child,
   });
   final bool television;
   final String version;
+  final int buildNumber;
 
   static bool isTelevision(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppLayout>()?.television ??
@@ -81,8 +89,12 @@ class AppLayout extends InheritedWidget {
   static String versionOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppLayout>()?.version ??
       appVersion;
+  static int buildNumberOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppLayout>()?.buildNumber ?? 0;
 
   @override
   bool updateShouldNotify(AppLayout oldWidget) =>
-      television != oldWidget.television || version != oldWidget.version;
+      television != oldWidget.television ||
+      version != oldWidget.version ||
+      buildNumber != oldWidget.buildNumber;
 }

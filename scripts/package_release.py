@@ -1,6 +1,5 @@
 import argparse
 import hashlib
-import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -14,10 +13,7 @@ parser.add_argument('--abi', action='append', choices=['arm64-v8a', 'armeabi-v7a
 add_variant_argument(parser)
 options = parser.parse_args()
 variant = BuildVariant(options.edition)
-match = re.search(r'^version:\s*([\w.+-]+)\s*$', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.MULTILINE)
-if not match:
-    raise SystemExit('pubspec.yaml 缺少合法版本号。')
-version = match.group(1)
+version = variant.full_version
 output = root / 'dist' / options.platform
 output.mkdir(parents=True, exist_ok=True)
 artifacts = []
@@ -56,12 +52,21 @@ else:
                 print('  ' + relative)
     artifacts.append(target)
 
-checksums = []
-for artifact in sorted(output.glob(f'*-{version}-*')):
+checksum_path = output / 'SHA256SUMS.txt'
+checksums = {}
+if checksum_path.is_file():
+    for line in checksum_path.read_text(encoding='utf-8').splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            checksums[parts[1].strip()] = parts[0]
+for artifact in artifacts:
     digest = hashlib.sha256()
     with artifact.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(chunk)
-    checksums.append(f'{digest.hexdigest()}  {artifact.name}')
+    checksums[artifact.name] = digest.hexdigest()
     print(artifact)
-(output / 'SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n', encoding='ascii')
+checksum_path.write_text(
+    '\n'.join(f'{digest}  {name}' for name, digest in checksums.items()) + '\n',
+    encoding='ascii',
+)

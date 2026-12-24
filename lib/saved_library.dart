@@ -111,7 +111,7 @@ class _SavedLibraryState extends State<SavedLibrary> {
     animation: widget.store,
     builder: (context, _) {
       final history = widget.store.history;
-      // 最近观看按当前站源过滤（GitHub 议题 #13）：切到红果只看红果记录，
+      // 最近观看按当前站源过滤（GitHub 议题 #13）：切到某个源只看该源记录，
       // 切到其它源只看其它源记录，互不串台。
       final activeSources = widget.store.activeSourceIds;
       final all = widget.history

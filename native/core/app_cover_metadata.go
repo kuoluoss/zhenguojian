@@ -17,6 +17,9 @@ func (d *Downloader) nativeCoverAddress(ctx context.Context, drama nativeDrama) 
 		return "", errors.New("无效的剧集 ID")
 	}
 	switch source {
+	case sourceHuangguoAI:
+		fresh, _, err := newHuangguoAIClient(d).fetchDetail(ctx, id)
+		return nativeNormalize(fresh).Cover, err
 	case sourceHongguo:
 		if !hongguoNumericID.MatchString(id) {
 			return "", errors.New("无效的红果剧集 ID")
@@ -60,9 +63,9 @@ func (d *Downloader) nativeCoverAddress(ctx context.Context, drama nativeDrama) 
 			}
 		}
 		return "", errors.New("详情暂未返回海报地址")
-	case sourceHuangguoAI, sourceHuangguoVideo:
+	case sourceHuangguoVideo:
 		route := "/detail/" + url.PathEscape(id) + "/"
-		if source == sourceHuangguoAI && !rankingSourceID.MatchString(id) {
+		if source == sourceHuangguoVideo && !rankingSourceID.MatchString(id) {
 			return "", errors.New("无效的黄果剧集 ID")
 		}
 		if source == sourceHuangguoVideo {

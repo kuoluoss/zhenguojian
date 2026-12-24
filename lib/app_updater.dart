@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_layout.dart';
+import 'app_update_version.dart';
 import 'markdown_lite.dart';
 
 /// 应用内更新检查。
@@ -27,26 +28,19 @@ class AppUpdater {
   static const _owner = 'kuoluoss';
   static const _repo = 'zhenguojian';
 
-  /// GitHub API 直连地址（国内可能不通，失败即静默跳过）。
-  static const _apiUrl =
-      'https://api.github.com/repos/$_owner/$_repo/releases/latest';
-
-  /// Release 页面地址（**不占用 API 额度**，见 [_fetchFromRedirect]）。
-  static const _latestPageUrl =
-      'https://github.com/$_owner/$_repo/releases/latest';
-
-  /// Release **Atom 订阅源**（0.6.5 新增，用于取更新日志）。
+  /// Release 列表 API（取最近 30 个 Release 的 tag、附件与日志）。
   ///
-  /// 为什么用它：`api.github.com` 按 IP 限流（未认证 60 次/小时），
-  /// VPN 节点是共享 IP，极易返回 **403**；而版本检测走的 `github.com`
-  /// 与取日志走的 `api.github.com` **不是同一条通道**，
-  /// 于是出现"能检测到新版本、但更新日志始终为空"。
+  /// 不再使用 `/releases/latest`：三个版本版本号各不相同，也不保证每轮都发；
+  /// 更新判断按**附件文件名里的版本号**做，因此要遍历最近的 Release。
+  static const _apiReleasesUrl =
+      'https://api.github.com/repos/$_owner/$_repo/releases?per_page=30';
+
+  /// Release **Atom 订阅源**（不占 API 额度，首选）。
   ///
-  /// 实测（2026-10-14）：`releases.atom` 走系统代理 **1 秒**返回，
-  /// 且 `<content type="html">` 里**直接含完整日志正文**，
-  /// **完全不依赖 API 额度**。
-  static const _atomUrl =
-      'https://github.com/$_owner/$_repo/releases.atom';
+  /// 为什么优先用它：`api.github.com` 按 IP 限流（未认证 60 次/小时），
+  /// VPN 节点是共享 IP，极易返回 **403**。Atom 含最近约 10 个 Release 的
+  /// tag 与日志正文；附件名再从 `expanded_assets/<tag>` 页面取。
+  static const _atomUrl = 'https://github.com/$_owner/$_repo/releases.atom';
 
   /// 下载加速镜像前缀（用于 APK 下载兜底，实测可用）。
   static const _mirrorPrefix = 'https://ghfast.top/';
@@ -63,6 +57,9 @@ class AppUpdater {
   /// 0.5.1 新增：此前任何失败都被静默忽略，用户只看到"检查失败"，
   /// 无法区分"网络不通"与"GitHub 限流"。现在区分后给出可操作的提示。
   static String lastFailureReason = '';
+
+  /// 上一次检查是否成功拿到了 Release 列表（用于区分“网络失败”和“列表里没有本版的新包”）。
+  static bool lastCheckSucceeded = false;
 
   /// 记录用户点击“稍后”的日期，格式 yyyy-MM-dd。
   static const _snoozeKey = 'appUpdateSnoozedDate';
@@ -89,6 +86,17 @@ class AppUpdater {
   /// 仅 Android 支持（Windows 版本次不实现更新）。
   static bool get _supported => Platform.isAndroid;
 
+  /// 当前安装版本：versionName（主.次.修）+ Android versionCode（构建号）。
+  static AppVersion _currentVersion(BuildContext context) {
+    // 构建时注入的 APP_VERSION 就是发布用的「主.次.修+构建号」（如 0.9.7+88）；
+    // 未注入时才回退到安装包信息（并修正 --split-per-abi 的 versionCode 偏移）。
+    return currentAppVersion(
+      versionName: AppLayout.versionOf(context),
+      versionCode: AppLayout.buildNumberOf(context),
+      compiledVersion: appVersion,
+    );
+  }
+
   /// 应用启动时调用。有新版且今天未提示过时弹出更新对话框。
   static Future<void> checkOnStartup(BuildContext context) async {
     if (!_supported) return;
@@ -96,8 +104,8 @@ class AppUpdater {
 
     final release = await _fetchLatestRelease();
     if (release == null) return; // 网络失败：静默跳过
-    if (!release.isNewerThan(context)) return;
     if (!context.mounted) return;
+    if (!release.isNewerThan(_currentVersion(context))) return;
 
     await showUpdateDialog(context, release);
   }
@@ -144,47 +152,37 @@ class AppUpdater {
     if (!context.mounted) return;
 
     if (release == null) {
+      if (lastCheckSucceeded) {
+        _toast(context, '当前已是最新版本（${_currentVersion(context)}）');
+        return;
+      }
       // 0.5.1：区分"限流"与"普通网络失败"，给出可操作的提示。
       _toast(
         context,
-        lastFailureReason.isNotEmpty
-            ? lastFailureReason
-            : '检查失败，请检查网络后重试',
+        lastFailureReason.isNotEmpty ? lastFailureReason : '检查失败，请检查网络后重试',
       );
       return;
     }
-    if (!release.isNewerThan(context)) {
-      final current = AppLayout.versionOf(context);
-      _toast(context, '当前已是最新版本（$current）');
+    if (!release.isNewerThan(_currentVersion(context))) {
+      _toast(context, '当前已是最新版本（${_currentVersion(context)}）');
       return;
     }
     await showUpdateDialog(context, release);
   }
 
-  /// 查询最新 Release。失败返回 null（调用方静默处理）。
+  /// 查询可用更新。失败返回 null（调用方静默处理）。
   ///
-  /// 0.2.27 修正（用户真机反馈第 4 条："开了 VPN 后无法检查更新"）：
-  /// 原来只直连 `api.github.com`，VPN 下常因分流/速度慢而超时，
-  /// 表现为"检查不到新版本"。现在改为**多路依次尝试**：
-  /// 1. GitHub API 直连；
-  /// 2. `ghfast.top` 镜像代理（该镜像此前已在下载 APK 时验证可用）。
-  /// 任意一路成功即返回；全部失败才返回 null。
+  /// 三个版本各自版本号不同、可以同批发在同一个 Release 里：更新判断只看
+  /// **本版 slug 的附件名**（`<slug>-<主>.<次>.<修>+<构建号>-arm64-v8a.apk`），
+  /// 在最近的 Release 里取版本最大的一个。不再依赖仓库全局的 `/releases/latest`。
   ///
-  /// 0.5.1 修正（用户真机反馈：**开着 VPN 依旧无法检测更新**）：
-  /// 定位到两个独立原因，本次一并处理：
-  /// 1. **GitHub API 按 IP 限流**（未认证请求每小时 60 次）。VPN 节点是共享 IP，
-  ///    额度极易被他人耗尽，返回 **403 `API rate limit exceeded`**（不是超时）。
-  ///    旧代码只认 200，403 被静默当失败。
-  /// 2. **`ghfast.top` 不支持 API**（对 `api.github.com` 返回 403 `Invalid input.`），
-  ///    因此旧代码的"镜像兜底"这一路**从来就没生效过**。
-  ///
-  /// 新策略（**首选不占 API 额度的路径**）：
-  /// 1. **重定向法**：请求 `releases/latest` 页面，读 302 的 `Location`
-  ///    得到 tag，再解析 `expanded_assets` 页面拿附件名。**完全不走 API，不受限流**。
-  /// 2. API 直连（走系统代理）；
+  /// 路径顺序：
+  /// 1. Atom 订阅源（不占 API 额度）+ `expanded_assets/<tag>` 取附件名；
+  /// 2. Release 列表 API 直连（走系统代理）；
   /// 3. API 代理兜底（`gh-proxy.com`，走系统代理）。
   static Future<AppRelease?> _fetchLatestRelease() async {
     lastFailureReason = '';
+    lastCheckSucceeded = false;
     // 读取系统代理（Android：`ConnectivityManager.defaultProxy`）。
     //
     // Dart 的 `HttpClient` **不会自动读取系统代理**：它只认 `findProxy` 或
@@ -193,15 +191,18 @@ class AppUpdater {
     // 这正是 WT-0028 记录的问题（用户 2026-10-11 曾决定暂缓，2026-10-13 恢复处理）。
     final proxy = await _systemProxy();
 
-    // 第 1 路：重定向法（不占 API 额度，优先）。
-    final redirected = await _fetchFromRedirect(proxy);
-    if (redirected != null) return redirected;
+    // 第 1 路：Atom 订阅源（不占 API 额度，优先）。
+    final atom = await _fetchFromAtom(proxy);
+    if (atom != null) return atom;
 
-    // 第 2、3 路：API（直连 + 代理兜底）。
+    // Atom 只有最近约 10 条，找不到本版附件（可能本版好久没发）时，
+    // 继续走 API 的 30 条列表；API 成功但也没有本版附件才算“已是最新”。
+    // 第 2、3 路：Release 列表 API（直连 + 代理兜底）。
     var rateLimited = false;
     for (final candidate in _apiCandidates(proxy)) {
-      final result = await _fetchReleaseFrom(candidate.url, candidate.proxy);
+      final result = await _fetchFromApiList(candidate.url, candidate.proxy);
       if (result != null) return result;
+      if (lastCheckSucceeded) return null;
       if (_lastStatus == 403) rateLimited = true;
     }
     if (rateLimited) {
@@ -213,118 +214,98 @@ class AppUpdater {
   /// 上一次请求的 HTTP 状态码（0 表示未取到响应）。
   static int _lastStatus = 0;
 
-  /// **重定向法**：不经 API 获取最新 Release。
-  ///
-  /// 原理：`/releases/latest` 会 302 到 `/releases/tag/<tag>`，
-  /// 从 `Location` 头即可拿到版本号；附件名再从
-  /// `/releases/expanded_assets/<tag>` 页面解析。
-  /// **这两步都不占用 GitHub API 额度**，因此不受共享 IP 限流影响。
-  ///
-  /// 失败（网络/解析）返回 null，由调用方继续走 API 兜底。
-  ///
-  /// 0.6.2 补充：本路径原先固定 `notes: ''`，导致**更新日志在应用内不再显示**
-  /// （0.5.1 改用它作为首选路径后引入）。现改为在拿到 tag 后
-  /// **额外尝试取一次更新日志**（见 [_fetchNotes]）：
-  /// 取到就显示，取不到（含被限流）**只影响日志、不影响版本检测**。
-  static Future<AppRelease?> _fetchFromRedirect(String? proxy) async {
-    final tag = await _resolveLatestTag(proxy);
-    if (tag == null) return null;
-    final version = _parseVersion(tag);
-    if (version == null) return null;
-    final apkName = await _resolveAssetName(tag, proxy);
-    if (apkName == null) return null;
-    return AppRelease(
-      version: version,
-      tag: tag,
-      apkName: apkName,
-      // 用 release 的固定下载地址，不依赖 API 返回的 browser_download_url。
-      apkUrl: 'https://github.com/$_owner/$_repo/releases/download/$tag/$apkName',
-      notes: await _fetchNotes(tag, proxy),
-    );
-  }
+  static String _expandedAssetsUrl(String tag) =>
+      'https://github.com/$_owner/$_repo/releases/expanded_assets/${Uri.encodeComponent(tag)}';
 
-  /// 按 tag 取该 Release 的更新日志。
-  ///
-  /// 0.6.5 重写（用户反馈"**日志依旧不显示**"，已连续两版未修好）：
-  ///
-  /// **原先的问题**：只有 API 一条路（直连 + `gh-proxy.com` 兜底），
-  /// 而 `api.github.com` 按 IP 限流，VPN 共享 IP 极易 **403**。
-  /// 关键点是：**版本检测走 `github.com`、取日志走 `api.github.com`，
-  /// 两者不是同一条通道**——所以会出现"能检测到新版本、日志却一直是空的"，
-  /// 这也解释了为什么前一版"补取日志"的修复在真机上仍无效。
-  ///
-  /// **现在的顺序**（都不占 API 额度，API 降为最后兜底）：
-  /// 1. **Atom 订阅源**：`releases.atom` 的 `<content type="html">`
-  ///    直接含日志正文，实测走代理 1 秒返回；
-  /// 2. **Release 网页**：`releases/tag/<tag>` 的 `markdown-body` 区块；
-  /// 3. API 直连；4. API 代理兜底。
-  ///
-  /// 失败处理：任何异常或取不到一律返回空串，
-  /// 调用方据此不显示"更新日志"区块，**版本检测结果不受影响**。
-  static Future<String> _fetchNotes(String tag, String? proxy) async {
-    // 保存并恢复 `_lastStatus`：本方法只是"顺带取日志"，
-    // 不应把它的 403 等状态写进调用方的限流判定逻辑。
-    final savedStatus = _lastStatus;
-    try {
-      // 第 1 路：Atom 订阅源（最快、不占额度）。
-      final atom = _notesFromAtom(await _get(_atomUrl, proxy), tag);
-      if (atom.isNotEmpty) return atom;
+  static String _apkDownloadUrl(String tag, String name) =>
+      'https://github.com/$_owner/$_repo/releases/download/${Uri.encodeComponent(tag)}/$name';
 
-      // 第 2 路：Release 网页（同样不占额度）。
-      final page = _notesFromPage(
-        await _get('https://github.com/$_owner/$_repo/releases/tag/$tag', proxy),
+  /// 从 Atom 订阅源扫描最近的 Release：逐个取附件页，找到本版最新的安装包。
+  static Future<AppRelease?> _fetchFromAtom(String? proxy) async {
+    final body = await _get(_atomUrl, proxy);
+    if (body == null) return null;
+    final entries = _parseAtomEntries(body);
+    for (final entry in entries) {
+      final html = await _get(_expandedAssetsUrl(entry.tag), proxy);
+      if (html == null) continue;
+      final asset = pickNewestAsset(appSlug, apkFileNamesFromHtml(html));
+      if (asset == null) continue;
+      return AppRelease(
+        version: asset.version,
+        tag: entry.tag,
+        apkName: asset.fileName,
+        apkUrl: _apkDownloadUrl(entry.tag, asset.fileName),
+        notes: entry.notes,
       );
-      if (page.isNotEmpty) return page;
-
-      // 第 3、4 路：API（直连 + 代理兜底），会受 IP 限流影响。
-      final direct = await _get(_apiTagsUrl(tag), proxy);
-      final notes = _notesFrom(direct);
-      if (notes.isNotEmpty) return notes;
-      final viaProxy = await _get('$_apiProxyPrefix${_apiTagsUrl(tag)}', proxy);
-      return _notesFrom(viaProxy);
-    } catch (_) {
-      return '';
-    } finally {
-      _lastStatus = savedStatus;
     }
+    return null;
   }
 
-  /// 从 Atom 订阅源里取指定 tag 的日志正文（0.6.5 新增）。
-  ///
-  /// 结构（实测）：
-  /// ```
-  /// <entry>
-  ///   <link ... href=".../releases/tag/v0.6.4"/>
-  ///   <content type="html">&lt;h1&gt;…&lt;/h1&gt;…</content>
-  /// </entry>
-  /// ```
-  /// 正文是 **HTML 转义**过的，需要反转义；再转成 MarkdownLite 认得的
-  /// 轻量 Markdown（保留标题、列表、加粗），避免把 HTML 标签当文字显示。
-  static String _notesFromAtom(String? body, String tag) {
-    if (body == null || body.isEmpty) return '';
-    // 按 <entry> 切分，逐条找 href 里含目标 tag 的那条。
-    for (final chunk in body.split('<entry>')) {
-      if (!chunk.contains('/releases/tag/$tag')) continue;
-      final match = RegExp(
+  /// 解析 Atom 条目：tag + 更新日志正文。顺序即 Release 由新到旧。
+  static List<({String tag, String notes})> _parseAtomEntries(String body) {
+    final entries = <({String tag, String notes})>[];
+    for (final chunk in body.split('<entry>').skip(1)) {
+      final link = RegExp(r'/releases/tag/([^"/?#]+)').firstMatch(chunk);
+      if (link == null) continue;
+      final tag = Uri.decodeComponent(link.group(1)!);
+      final content = RegExp(
         r'<content type="html">([\s\S]*?)</content>',
       ).firstMatch(chunk);
-      if (match == null) continue;
-      return _htmlToMarkdown(_unescapeHtml(match.group(1)!.trim()));
+      final notes = content == null
+          ? ''
+          : _htmlToMarkdown(_unescapeHtml(content.group(1)!.trim()));
+      entries.add((tag: tag, notes: notes));
     }
-    return '';
+    return entries;
   }
 
-  /// 从 Release 网页里取日志正文（0.6.5 新增）。
-  ///
-  /// 网页里日志位于 `<div class="markdown-body …">…</div>`；
-  /// 取到后同样转成轻量 Markdown。
-  static String _notesFromPage(String? body) {
-    if (body == null || body.isEmpty) return '';
-    final match = RegExp(
-      r'<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>([\s\S]*?)</div>\s*</div>',
-    ).firstMatch(body);
-    if (match == null) return '';
-    return _htmlToMarkdown(match.group(1)!.trim());
+  /// Release 列表 API：一次返回最近若干 Release 的 tag、附件与日志。
+  static Future<AppRelease?> _fetchFromApiList(
+    String url,
+    String? proxy,
+  ) async {
+    try {
+      final body = await _get(url, proxy);
+      if (body == null) return null;
+      final json = jsonDecode(body);
+      if (json is! List) return null;
+      lastCheckSucceeded = true;
+      AppRelease? best;
+      for (final item in json) {
+        if (item is! Map) continue;
+        if (item['draft'] == true || item['prerelease'] == true) continue;
+        final tag = item['tag_name']?.toString() ?? '';
+        if (tag.isEmpty) continue;
+        final names = <String>[];
+        final urls = <String, String>{};
+        final assets = item['assets'];
+        if (assets is List) {
+          for (final asset in assets) {
+            if (asset is! Map) continue;
+            final name = asset['name']?.toString() ?? '';
+            if (name.isEmpty) continue;
+            names.add(name);
+            final download = asset['browser_download_url']?.toString() ?? '';
+            if (download.isNotEmpty) urls[name] = download;
+          }
+        }
+        final asset = pickNewestAsset(appSlug, names);
+        if (asset == null) continue;
+        final release = AppRelease(
+          version: asset.version,
+          tag: tag,
+          apkName: asset.fileName,
+          apkUrl: urls[asset.fileName] ?? _apkDownloadUrl(tag, asset.fileName),
+          notes: item['body']?.toString() ?? '',
+        );
+        if (best == null || release.version > best.version) {
+          best = release;
+        }
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 反转义 HTML 实体（`&lt;` → `<` 等）。
@@ -371,10 +352,7 @@ class AppUpdater {
     // 去掉剩余标签（ul/ol/div/p/span 等）。
     text = text.replaceAll(RegExp(r'<[^>]+>'), '');
     // 折叠多余空行，去掉行尾空白。
-    final lines = text
-        .split('\n')
-        .map((line) => line.trimRight())
-        .toList();
+    final lines = text.split('\n').map((line) => line.trimRight()).toList();
     final out = <String>[];
     var blanks = 0;
     for (final line in lines) {
@@ -389,79 +367,7 @@ class AppUpdater {
     return out.join('\n').trim();
   }
 
-  /// 指定 tag 的 Release API 地址（形如 `.../releases/tags/v0.6.2`）。
-  static String _apiTagsUrl(String tag) =>
-      'https://api.github.com/repos/$_owner/$_repo/releases/tags/$tag';
-
-  /// 从 API 返回的 JSON 文本里取 `body`；无法解析返回空串。
-  static String _notesFrom(String? body) {
-    if (body == null || body.isEmpty) return '';
-    try {
-      final json = jsonDecode(body);
-      if (json is! Map) return '';
-      return json['body']?.toString() ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  /// 读 `releases/latest` 的 302 目标，解析出 tag（如 `v0.5.0`）。
-  static Future<String?> _resolveLatestTag(String? proxy) async {
-    final client = HttpClient();
-    _applyProxy(client, proxy);
-    client.connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await client.getUrl(Uri.parse(_latestPageUrl));
-      request.headers.set(HttpHeaders.userAgentHeader, 'zhenguojian-updater');
-      // 手动处理重定向，才能拿到 Location。
-      // 注意：`followRedirects` 是 `HttpClientRequest` 的属性，不是 `HttpClient` 的。
-      request.followRedirects = false;
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      _lastStatus = response.statusCode;
-      // 302/301 时从 Location 取 tag；200 说明已被自动跟随（理论上不会）。
-      final location = response.headers.value(HttpHeaders.locationHeader);
-      await response.drain<void>();
-      if (location == null) return null;
-      final match = RegExp(r'/releases/tag/([^/?#]+)').firstMatch(location);
-      return match?.group(1);
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// 从 `expanded_assets` 页面解析 arm64-v8a 的 APK 文件名。
-  static Future<String?> _resolveAssetName(String tag, String? proxy) async {
-    final client = HttpClient();
-    _applyProxy(client, proxy);
-    client.connectionTimeout = const Duration(seconds: 10);
-    try {
-      final url =
-          'https://github.com/$_owner/$_repo/releases/expanded_assets/$tag';
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(HttpHeaders.userAgentHeader, 'zhenguojian-updater');
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      if (response.statusCode != 200) return null;
-      final body = await response.transform(utf8.decoder).join();
-      // 页面里含形如 <slug>-0.9.0+81-arm64-v8a.apk 的文件名；按当前版本 slug 匹配，
-      // 避免三版本发布后把用户更新成另一个版本（议题 #14）。
-      final match = RegExp(
-        RegExp.escape(appSlug) + r'-[0-9][0-9.+]*-arm64-v8a\.apk',
-      ).firstMatch(body);
-      return match?.group(0);
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// 更新检查候选地址（API 路径，重定向法失败后才走）。
+  /// 更新检查候选地址（Atom 订阅源失败后才走）。
   ///
   /// 顺序策略：**系统代理存在时优先走代理**（VPN 下直连 GitHub 通常不通），
   /// 其次走 API 代理兜底；无代理时直连优先，保持原有行为不变。
@@ -469,8 +375,8 @@ class AppUpdater {
   /// 0.5.1：兜底由 `ghfast.top` 改为 `gh-proxy.com`——前者**不支持 API**
   /// （对 `api.github.com` 返回 403 `Invalid input.`），旧兜底形同虚设。
   static List<({String url, String? proxy})> _apiCandidates(String? proxy) => [
-    (url: _apiUrl, proxy: proxy),
-    (url: '$_apiProxyPrefix$_apiUrl', proxy: proxy),
+    (url: _apiReleasesUrl, proxy: proxy),
+    (url: '$_apiProxyPrefix$_apiReleasesUrl', proxy: proxy),
   ];
 
   /// 读取系统代理，返回 PAC 形式的 `PROXY host:port`；无代理或失败返回 null。
@@ -503,49 +409,6 @@ class AppUpdater {
     client.findProxy = (_) => proxy;
   }
 
-  /// 从单个地址解析 Release；失败（网络/解析）返回 null。
-  static Future<AppRelease?> _fetchReleaseFrom(String url, String? proxy) async {
-    try {
-      final body = await _get(url, proxy);
-      if (body == null) return null;
-      final json = jsonDecode(body);
-      if (json is! Map) return null;
-
-      final tag = json['tag_name']?.toString() ?? '';
-      final version = _parseVersion(tag);
-      if (version == null) return null;
-
-      // 从附件中挑选 arm64-v8a 的 APK（本项目只发这一种架构）。
-      String? apkName;
-      String? apkUrl;
-      final assets = json['assets'];
-      if (assets is List) {
-        for (final asset in assets) {
-          if (asset is! Map) continue;
-          final name = asset['name']?.toString() ?? '';
-          if (!name.toLowerCase().endsWith('.apk')) continue;
-          if (!name.contains('arm64')) continue;
-          // 只认当前版本自己的安装包，否则三版本发布后会更新成别的版本（议题 #14）。
-          if (!name.startsWith('$appSlug-')) continue;
-          apkName = name;
-          apkUrl = asset['browser_download_url']?.toString();
-          break;
-        }
-      }
-      if (apkUrl == null || apkUrl.isEmpty) return null;
-
-      return AppRelease(
-        version: version,
-        tag: tag,
-        apkName: apkName ?? 'update.apk',
-        apkUrl: apkUrl,
-        notes: json['body']?.toString() ?? '',
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// 简单的 HTTP GET，返回正文；任何失败均返回 null。
   ///
   /// 0.2.27：连接/响应超时放宽（8s/12s → 10s/20s），
@@ -576,17 +439,6 @@ class AppUpdater {
     }
   }
 
-  /// 解析 tag，如 "v0.2.17" -> 0.2.17；(0,2,17)；无法解析返回 null。
-  static List<int>? _parseVersion(String tag) {
-    final match = RegExp(r'(\d+)\.(\d+)\.(\d+)').firstMatch(tag);
-    if (match == null) return null;
-    return [
-      int.parse(match.group(1)!),
-      int.parse(match.group(2)!),
-      int.parse(match.group(3)!),
-    ];
-  }
-
   /// 弹出的更新对话框。
   static Future<void> showUpdateDialog(
     BuildContext context,
@@ -604,9 +456,9 @@ class AppUpdater {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('新版本：${release.version.join('.')}'),
+                Text('新版本：${release.version}'),
                 const SizedBox(height: 6),
-                Text('当前版本：${AppLayout.versionOf(context)}'),
+                Text('当前版本：${_currentVersion(context)}'),
                 // 0.2.27 新增（用户反馈第 3 条）：展示 GitHub Release 的更新日志。
                 // 内容来自 GitHub Release 的 body 字段，就是发布时填写的更新说明。
                 // 0.3.3 修复（用户反馈）：原来直接把 Markdown 源码当纯文本显示，
@@ -880,35 +732,12 @@ class AppRelease {
     required this.notes,
   });
 
-  final List<int> version;
+  final AppVersion version;
   final String tag;
   final String apkName;
   final String apkUrl;
   final String notes;
 
-  /// 与当前版本比较，是否更新。
-  bool isNewerThan(BuildContext context) {
-    return _isNewer(version, _currentVersion(context));
-  }
-
-  static List<int> _currentVersion(BuildContext context) {
-    final text = AppLayout.versionOf(context);
-    final match = RegExp(r'(\d+)\.(\d+)\.(\d+)').firstMatch(text);
-    if (match == null) return const [0, 0, 0];
-    return [
-      int.parse(match.group(1)!),
-      int.parse(match.group(2)!),
-      int.parse(match.group(3)!),
-    ];
-  }
-
-  /// 字典序比较：remote > local 返回 true。
-  static bool _isNewer(List<int> remote, List<int> local) {
-    for (var i = 0; i < 3; i++) {
-      final r = i < remote.length ? remote[i] : 0;
-      final l = i < local.length ? local[i] : 0;
-      if (r != l) return r > l;
-    }
-    return false;
-  }
+  /// 与当前版本比较，是否更新（主.次.修 优先，其次构建号）。
+  bool isNewerThan(AppVersion current) => version > current;
 }

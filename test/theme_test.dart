@@ -66,14 +66,14 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       final repository = FixtureRepository();
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-      await tester.pumpWidget(DuanjuApp(repository: repository));
+      await tester.pumpWidget(DuanjuApp(repository: repository, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
       await tester.pump();
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.system,
       );
       final store = await localStore();
-      await tester.pumpWidget(DuanjuApp(repository: repository, store: store));
+      await tester.pumpWidget(DuanjuApp(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
       await tester.pumpAndSettle();
       for (final brightness in [Brightness.dark, Brightness.light]) {
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
@@ -101,11 +101,12 @@ void main() {
     phone(tester);
     final store = await localStore();
     final repository = FixtureRepository();
-    await tester.pumpWidget(DuanjuApp(repository: repository, store: store));
+    await tester.pumpWidget(DuanjuApp(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('bottom-nav-2')));
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
-    expect(find.text('我的追剧'), findsOneWidget);
+    expect(find.textContaining('我的追剧'), findsOneWidget);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置与备份'));
@@ -129,7 +130,7 @@ void main() {
     );
     await tester.tap(find.byType(BackButton).last);
     await tester.pumpAndSettle();
-    expect(find.text('我的追剧'), findsOneWidget);
+    expect(find.textContaining('我的追剧'), findsOneWidget);
     expect(
       tester
           .widget<AppBottomNavigation>(find.byType(AppBottomNavigation))
@@ -151,7 +152,7 @@ void main() {
       Brightness.light,
     );
     expect(repository.requests.length, requests);
-    expect(find.text('我的追剧'), findsOneWidget);
+    expect(find.textContaining('我的追剧'), findsOneWidget);
     tester.platformDispatcher.clearPlatformBrightnessTestValue();
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
@@ -232,7 +233,7 @@ void main() {
     await store.setThemeMode('light');
     final repository = RouteRepository();
     final platform = ScriptedPlayer();
-    await tester.pumpWidget(DuanjuApp(repository: repository, store: store));
+    await tester.pumpWidget(DuanjuApp(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
     await tester.pumpAndSettle();
     final detail = await repository.detail(FixtureRepository.free);
     final navigator = Navigator.of(tester.element(find.byType(HomeScreen)));

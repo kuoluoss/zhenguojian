@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +35,7 @@ import 'batch_downloads.dart';
 import 'drama_actions.dart';
 import 'library_updater.dart';
 import 'saved_library.dart';
+import 'media_library.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -42,6 +44,7 @@ class HomeScreen extends StatefulWidget {
     required this.store,
     this.initialTab,
     this.feedPlayerFactory,
+    this.feedVideoBuilder,
     this.onFeedReady,
   });
   final AppRepository repository;
@@ -52,6 +55,9 @@ class HomeScreen extends StatefulWidget {
 
   /// 测试用：注入首页假播放器。
   final Player Function()? feedPlayerFactory;
+
+  /// 测试用：替换首页视频渲染层（非空时不创建 `VideoController`）。
+  final Widget Function(Widget controls)? feedVideoBuilder;
 
   /// 首页竖滑流拿到第一批可播放视频后回调（用于关闭开屏页）。
   final VoidCallback? onFeedReady;
@@ -227,8 +233,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final names = online.map((source) => source.name).join('、');
     return online.length == _group.sources.length
-        ? '搜索${names}短剧'
-        : '搜索${names}及本机剧库';
+        ? '搜索$names短剧'
+        : '搜索$names及本机剧库';
   }
 
   String get _category => _categorySelections[_group.id] ?? '';
@@ -661,6 +667,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _autoUpdater = CatalogAutoUpdater(widget.repository, widget.store)
       ..addListener(_autoUpdateChanged)
       ..start();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _remindFinishedMigration());
     widget.repository.catalogUpdates.addListener(_metadataChanged);
     if (widget.store.sources.isNotEmpty) {
       _load(useCache: true);
@@ -703,6 +710,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ];
     });
     unawaited(saveUserChange(context, () => widget.store.refreshDrama(drama)));
+  }
+
+  bool _migrationReminderShown = false;
+  Future<void> _remindFinishedMigration() async {
+    if (_migrationReminderShown || !mounted || !Platform.isAndroid) return;
+    if (!widget.store.profile.admin || widget.store.locked) return;
+    _migrationReminderShown = true;
+    try {
+      final info = await widget.repository.migrationInfo();
+      if (info['done'] == true || !mounted) return;
+      final jobs = await widget.repository.downloads();
+      final pending = jobs.where((job) => job.completed && !job.finished).length;
+      final hasLegacy = info['legacy'] == true;
+      if (pending == 0 && !hasLegacy) {
+        await MediaLibrary.current?.pumpFinished();
+        return;
+      }
+      if (!mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          icon: const Icon(Icons.drive_file_move_outlined, size: 36),
+          title: const Text('下载位置已升级'),
+          content: Text(
+            pending > 0
+                ? '新版本会把成品视频自动保存到手机的「下载/$appName」文件夹，文件管理器和其他应用可以直接看到。\n\n检测到旧位置还有 $pending 集下载。现在会自动迁移到公共下载目录：逐集生成成品并校验，校验完整后删除旧文件释放空间。迁移完成前请不要卸载应用。'
+                : '新版本会把成品视频自动保存到手机的「下载/$appName」文件夹，文件管理器和其他应用可以直接看到。\n\n检测到旧位置还有以前导出或合并的成品。现在会自动复制到公共下载目录并逐个校验，校验完整后删除旧文件释放空间。迁移完成前请不要卸载应用。',
+            style: const TextStyle(height: 1.5),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('知道了，开始迁移'),
+            ),
+          ],
+        ),
+      );
+      if (go == true && mounted) {
+        await MediaLibrary.current?.pumpFinished();
+        if (!mounted) return;
+        final status = MediaLibrary.current?.migrationStatus ?? '';
+        if (status.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(status)));
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _load({
@@ -909,8 +963,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// 各功能标签在导航中的下标（「首页」占 0，其余依次后移）。
   int get _discoverIndex => 1;
   int get _followIndex => 2;
-  int get _historyIndex => 3;
-  int get _downloadIndex => 4;
 
   void _cancelSelection() => setState(() {
     _selectionMode = false;
@@ -1346,6 +1398,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         sources: _group.sources,
                         hongguoGenres: _feedHongguoGenres,
                         playerFactory: widget.feedPlayerFactory,
+                        videoBuilder: widget.feedVideoBuilder,
                         refreshSignal: _feedRefresh,
                         onReady: widget.onFeedReady,
                         active: _tab == _feedIndex,
@@ -1948,7 +2001,9 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
           color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Column(
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2031,6 +2086,7 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
               ],
             ),
           ],
+        ),
         ),
       ),
     );

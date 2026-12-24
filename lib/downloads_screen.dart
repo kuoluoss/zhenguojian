@@ -11,6 +11,7 @@ import 'local_store.dart';
 import 'local_media_screen.dart';
 import 'models.dart';
 import 'settings_screen.dart';
+import 'public_store.dart';
 import 'vertical_feed_screen.dart';
 import 'widgets.dart';
 
@@ -130,12 +131,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
     if (command == 'remove') {
       final completed = jobs.where((job) => job.completed).length;
+      final finished = jobs.where((job) => job.finished).length;
       final accepted = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(completed > 0 ? '删除所选视频？' : '取消所选下载？'),
           content: Text(
-            '共 ${jobs.length} 项${completed > 0 ? '，包含 $completed 个已下载视频' : ''}，文件也会删除。\n需要保留视频时，请选择“清理任务，保留视频”。',
+            '共 ${jobs.length} 项${completed > 0 ? '，包含 $completed 个已下载视频' : ''}，文件也会删除。'
+            '${finished > 0 ? '\n其中 $finished 项已保存在手机公共下载目录，确认后会一并删除公共目录里的成品。' : ''}'
+            '\n需要保留视频时，请选择“清理任务，保留视频”。',
           ),
           actions: [
             TextButton(
@@ -170,6 +174,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             .sublist(offset, math.min(offset + 500, jobs.length))
             .map((job) => job.id)
             .toList();
+        if (command == 'remove') {
+          for (final job in jobs.sublist(offset, math.min(offset + 500, jobs.length))) {
+            if (!job.finished) continue;
+            final removed = await PublicStore.remove(job.publicUri, job.publicPath);
+            if (!removed) {
+              failures[job.id] = '公共下载目录里的成品无法删除，请先在系统文件管理器中确认';
+              ids.remove(job.id);
+            }
+          }
+          if (ids.isEmpty) continue;
+        }
         try {
           final result = await widget.repository.controlDownloadBatch(
             command,
@@ -513,7 +528,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               '第 ${job.episode.number} 集${job.episode.vip ? ' · VIP' : ''}',
             ),
             subtitle: Text(
-              '${job.archived ? '已保留视频' : job.stateLabel} · ${storageSize(job.bytes)}'
+              '${job.finished ? '已保存到公共下载目录' : job.archived ? '已保留视频' : job.stateLabel} · ${storageSize(job.finished ? job.publicBytes : job.bytes)}'
               '${job.actualQuality > 0 ? ' · ${job.actualQuality}P' : ''}${job.error.isNotEmpty ? '\n${job.error}' : ''}',
             ),
             onTap: _busy

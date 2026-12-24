@@ -60,11 +60,37 @@ class CatalogAutoUpdater extends ChangeNotifier {
   bool get _valid =>
       !_disposed && !store.locked && _epoch == store.profileEpoch;
 
-  /// 开始自动更新：延迟 2 分钟后跑第一轮，然后按当前间隔循环。
+  /// 开始自动更新。
+  ///
+  /// 先做一次**标题修复检查**（2026-11-27）：老版本把蓝果列表解析失败时
+  /// 写入了「蓝果短剧 + 编号」这种占位标题并落库；这些条目在核心层会被
+  /// sourceNeedsTitleRepair 识别并强制重新解析，但需要有人触发一次更新任务。
+  /// 若等默认的 2 分钟延迟，用户升级后要等一阵才看到正确剧名，因此这里
+  /// 启动时立刻检查一次：有占位条目就马上跑一轮修复，没有则维持原有延迟策略。
   void start() {
     if (_timer != null || _disposed) return;
     if (!repository.supportsSourceManagement) return;
     store.addListener(_onStoreChanged);
+    unawaited(_startWithRepairCheck());
+  }
+
+  /// 启动时先检测是否存在待修复的占位标题，再决定是否立即更新。
+  Future<void> _startWithRepairCheck() async {
+    if (!_valid) return;
+    var needsRepair = false;
+    try {
+      needsRepair = await repository.hasPlaceholderTitles();
+    } catch (_) {
+      // 检测失败不应阻塞正常启动，退回默认延迟策略。
+      needsRepair = false;
+    }
+    if (!_valid) return;
+    if (needsRepair && store.autoUpdateCatalog) {
+      _lastMessage = '检测到旧版剧名需要修复，正在更新剧库';
+      notifyListeners();
+      unawaited(runNow());
+      return;
+    }
     _schedule(firstRunDelay);
   }
 

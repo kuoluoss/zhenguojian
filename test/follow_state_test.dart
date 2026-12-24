@@ -22,8 +22,8 @@ class _RejectingStore extends InMemorySharedPreferencesStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Drama drama(int episodes) => Drama(
-    id: 'hongguo:follow',
-    source: 'hongguo',
+    id: 'huangdou:follow',
+    source: 'huangdou',
     title: '合成追剧',
     episodes: episodes,
   );
@@ -47,16 +47,16 @@ void main() {
       final store = await create();
       await store.saveWatch(watch());
       await store.setFollowStatus(drama(10), FollowStatus.watched);
-      expect(store.watched('hongguo:follow')!.toJson(), watch().toJson());
+      expect(store.watched('huangdou:follow')!.toJson(), watch().toJson());
       await store.saveWatch(watch(episode: 3, position: 24));
-      expect(store.following('hongguo:follow')!.manuallyWatched, isTrue);
-      expect(store.watched('hongguo:follow')!.position, 24);
-      await store.removeHistory('hongguo:follow');
+      expect(store.following('huangdou:follow')!.manuallyWatched, isTrue);
+      expect(store.watched('huangdou:follow')!.position, 24);
+      await store.removeHistory('huangdou:follow');
       expect(store.history, isEmpty);
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watched);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watched);
       final restarted = LocalStore(store.preferences);
       addTearDown(restarted.dispose);
-      expect(restarted.following('hongguo:follow')!.manuallyWatched, isTrue);
+      expect(restarted.following('huangdou:follow')!.manuallyWatched, isTrue);
       expect(restarted.history, isEmpty);
     },
   );
@@ -66,21 +66,21 @@ void main() {
     () async {
       final store = await create();
       await store.toggleFavorite(drama(0));
-      expect(store.following('hongguo:follow')!.readEpisodes, isNull);
+      expect(store.following('huangdou:follow')!.readEpisodes, isNull);
       await store.refreshDrama(drama(10));
-      expect(store.following('hongguo:follow')!.newEpisodes, 0);
+      expect(store.following('huangdou:follow')!.newEpisodes, 0);
       await store.refreshDrama(drama(12));
-      expect(store.following('hongguo:follow')!.newEpisodes, 2);
+      expect(store.following('huangdou:follow')!.newEpisodes, 2);
       await store.refreshDrama(drama(11));
       await store.refreshDrama(drama(0));
-      expect(store.following('hongguo:follow')!.newEpisodes, 2);
-      await store.markUpdatesRead('hongguo:follow');
-      expect(store.following('hongguo:follow')!.newEpisodes, 0);
+      expect(store.following('huangdou:follow')!.newEpisodes, 2);
+      await store.markUpdatesRead('huangdou:follow');
+      expect(store.following('huangdou:follow')!.newEpisodes, 0);
       await store.refreshDrama(drama(14));
       final restarted = LocalStore(store.preferences);
       addTearDown(restarted.dispose);
-      expect(restarted.following('hongguo:follow')!.readEpisodes, 12);
-      expect(restarted.following('hongguo:follow')!.newEpisodes, 2);
+      expect(restarted.following('huangdou:follow')!.readEpisodes, 12);
+      expect(restarted.following('huangdou:follow')!.newEpisodes, 2);
       expect(restarted.history, isEmpty);
     },
   );
@@ -91,20 +91,20 @@ void main() {
       final store = await create();
       await store.toggleFavorite(drama(10));
       await store.saveWatch(watch(episode: 1, position: 0));
-      expect(store.following('hongguo:follow')!.status, FollowStatus.planned);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.planned);
       await store.saveWatch(watch());
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watching);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watching);
       await store.saveWatch(watch(episode: 10, position: 60));
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watched);
-      expect(store.following('hongguo:follow')!.manuallyWatched, isFalse);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watched);
+      expect(store.following('huangdou:follow')!.manuallyWatched, isFalse);
       final updatedAt = store.history.single.updatedAt;
       await store.refreshDrama(drama(11));
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watching);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watching);
       expect(store.history.single.updatedAt, updatedAt);
       await store.setFollowStatus(drama(11), FollowStatus.watched);
       await store.refreshDrama(drama(12));
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watched);
-      expect(store.following('hongguo:follow')!.newEpisodes, 1);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watched);
+      expect(store.following('huangdou:follow')!.newEpisodes, 1);
     },
   );
 
@@ -116,8 +116,8 @@ void main() {
         'favorites': favorites,
         'history': jsonEncode([watch().toJson()]),
       });
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watching);
-      expect(store.following('hongguo:follow')!.newEpisodes, 0);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watching);
+      expect(store.following('huangdou:follow')!.newEpisodes, 0);
       await store.refreshDrama(drama(10));
       expect(store.preferences.getString('favorites'), favorites);
       expect(store.preferences.containsKey(LocalSnapshot.storageKey), isFalse);
@@ -135,15 +135,15 @@ void main() {
       await store.toggleFavorite(drama(10));
       await store.clearHistory();
       await store.importBackup(backup);
-      expect(store.following('hongguo:follow')!.manuallyWatched, isTrue);
-      expect(store.following('hongguo:follow')!.newEpisodes, 3);
+      expect(store.following('huangdou:follow')!.manuallyWatched, isTrue);
+      expect(store.following('huangdou:follow')!.newEpisodes, 3);
       expect(store.history.single.position, 12);
       expect(store.preferences.getString('plugin_private'), 'preserve');
       final older = jsonDecode(backup) as Map<String, dynamic>;
       ((older['libraries'] as Map)['default'] as Map).remove('followStates');
       await store.importBackup(jsonEncode(older));
-      expect(store.following('hongguo:follow')!.manuallyWatched, isFalse);
-      expect(store.following('hongguo:follow')!.status, FollowStatus.watching);
+      expect(store.following('huangdou:follow')!.manuallyWatched, isFalse);
+      expect(store.following('huangdou:follow')!.status, FollowStatus.watching);
       expect(store.history.single.position, 12);
     },
   );
@@ -156,7 +156,7 @@ void main() {
     final states =
         ((invalid['libraries'] as Map)['default'] as Map)['followStates']
             as Map;
-    (states['hongguo:follow'] as Map)['readEpisodes'] = 100;
+    (states['huangdou:follow'] as Map)['readEpisodes'] = 100;
     await expectLater(
       store.importBackup(jsonEncode(invalid)),
       throwsFormatException,
@@ -175,17 +175,17 @@ void main() {
       download: true,
       pin: 'abcdef12',
     );
-    await store.saveProfile(name: '访客', sources: ['hongguo'], download: false);
+    await store.saveProfile(name: '访客', sources: ['huangdou'], download: false);
     final guest = store.profiles.firstWhere((profile) => !profile.admin);
     await store.switchProfile(guest.id);
-    expect(store.following('hongguo:follow'), isNull);
+    expect(store.following('huangdou:follow'), isNull);
     await store.setFollowStatus(drama(5), FollowStatus.planned);
     await store.refreshDrama(drama(7));
-    await store.removeHistory('hongguo:follow');
-    expect(store.following('hongguo:follow')!.newEpisodes, 2);
+    await store.removeHistory('huangdou:follow');
+    expect(store.following('huangdou:follow')!.newEpisodes, 2);
     await store.switchProfile('default', pin: 'abcdef12');
-    expect(store.following('hongguo:follow')!.manuallyWatched, isTrue);
-    expect(store.following('hongguo:follow')!.newEpisodes, 0);
+    expect(store.following('huangdou:follow')!.manuallyWatched, isTrue);
+    expect(store.following('huangdou:follow')!.newEpisodes, 0);
     expect(store.history.single.position, 12);
   });
 
@@ -202,7 +202,7 @@ void main() {
     for (final change in <Future<void> Function()>[
       () => store.setFollowStatus(drama(10), FollowStatus.watched),
       () => store.refreshDrama(drama(12)),
-      () => store.removeHistory('hongguo:follow'),
+      () => store.removeHistory('huangdou:follow'),
     ]) {
       await expectLater(change(), throwsStateError);
       expect(await store.exportBackup(), before);

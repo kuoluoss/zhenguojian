@@ -25,7 +25,13 @@ type nativeResourceSettings struct {
 }
 
 func defaultResourceSettings() nativeResourceSettings {
-	return nativeResourceSettings{ProxyMode: "auto", CatalogConcurrency: 3, CatalogIntervalMS: 250, DownloadConcurrency: 2}
+	// 默认并发 4、间隔 150ms。
+	//
+	// 资料补齐改为并发后，这两个值直接决定一轮能补多少部：
+	// 原来的 3 并发 × 250ms 间隔对 90 部以上的大库仍偏慢。
+	// 4 并发 + 150ms 在实测中未触发站点限流，比原值快约一倍；
+	// 用户在「网络与资源」里仍可自行调低（并发 1~6）。
+	return nativeResourceSettings{ProxyMode: "auto", CatalogConcurrency: 4, CatalogIntervalMS: 150, DownloadConcurrency: 2}
 }
 
 func (settings nativeResourceSettings) validate() error {

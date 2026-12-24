@@ -140,11 +140,27 @@ func (d *Downloader) fetchHongguoChapters(ctx context.Context, sourceID string) 
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()
 	}
+	if entry, v5Err := d.hongguoV5Detail(ctx, sourceID); v5Err == nil {
+		return entry.Drama.DisplayTitle(), append([]Chapter(nil), entry.Chapters...), nil
+	} else if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
 	title, chapters, webErr := d.fetchHongguoWebChapters(ctx, sourceID)
 	if webErr == nil {
-		return title, chapters, nil
+		playable := len(chapters) > 0
+		for _, chapter := range chapters {
+			videoID := strings.TrimPrefix(chapter.VideoURL, "hongguo-cenc://")
+			if !hongguoNumericID.MatchString(videoID) {
+				playable = false
+				break
+			}
+		}
+		if playable {
+			return title, chapters, nil
+		}
+		webErr = errors.New("网页版仅返回旧版不可播剧集")
 	}
-	return "", nil, fmt.Errorf("App 详情失败: %v；网页详情失败: %w", publicError(appErr), webErr)
+	return "", nil, fmt.Errorf("红果 App 详情暂不可用（%v）；%v，请稍后重试", publicError(appErr), webErr)
 }
 
 func (d *Downloader) fetchHongguoWebChapters(ctx context.Context, sourceID string) (string, []Chapter, error) {
@@ -195,7 +211,13 @@ func (d *Downloader) resolveHongguoMedia(ctx context.Context, task Task) (provid
 		return providerMedia{}, fmt.Errorf("红果章节缺少剧 ID，请刷新剧库后重新加入队列")
 	}
 	videoID := strings.TrimPrefix(task.Chapter.VideoURL, "hongguo-cenc://")
-	if !hongguoNumericID.MatchString(videoID) || !hongguoNumericID.MatchString(seriesID) {
+	if !hongguoNumericID.MatchString(videoID) {
+		if strings.HasPrefix(videoID, "v1_") {
+			return providerMedia{}, fmt.Errorf("该剧集为红果旧版网页剧集，当前暂不支持播放，请换一部或稍后重试")
+		}
+		return providerMedia{}, fmt.Errorf("红果章节 ID 无效，请重新获取章节")
+	}
+	if !hongguoNumericID.MatchString(seriesID) {
 		return providerMedia{}, fmt.Errorf("红果章节 ID 无效，请重新获取章节")
 	}
 	media, nativeErr := d.resolveHongguoAppMedia(ctx, videoID)

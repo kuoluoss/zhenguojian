@@ -14,7 +14,24 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
+
+// nativeSearchText 归一化搜索文本：全角转半角、去空白与标点、统一小写。
+func nativeSearchText(text string) string {
+	normalized := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFKC.String(text))
+	if normalized == "" {
+		return strings.ToLower(strings.TrimSpace(text))
+	}
+	return normalized
+}
 
 type Config struct {
 	dataDir          string
@@ -25,11 +42,11 @@ type Config struct {
 	HuangguoAIURL    string
 	HuangguoVideoURL string
 	HuangdouURL      string
-	HongguoURL       string
 	HuangjuURL       string
 	HuangjuAPIURL    string
 	Token            string
 	AESKeyHex        string
+	HongguoURL       string
 	InterfaceKey     string
 	ParamKey         string
 	ParamIV          string
@@ -38,28 +55,30 @@ type Config struct {
 }
 
 type Downloader struct {
-	rankings              rankingCache
-	cfg                   Config
-	client                *http.Client
-	huangdouDetails       map[string]huangdouDetailEntry
-	huangdouDetailPending map[string]*huangdouDetailCall
-	huangdouVIPProbes     map[string]huangdouVIPProbe
-	providerMu            sync.Mutex
-	providerHosts         map[string]string
-	limiter               *requestLimiter
-	proxyRouter           *proxyRouter
-	hongguoOnce           sync.Once
-	hongguo               *hongguoAppClient
-	huangjuOnce           sync.Once
-	huangju               *huangjuAPIClient
-	diagnostics           *diagnosticLog
-	apiMu                 sync.Mutex
-	apiBase               string
-	apiFailures           map[string]time.Time
-	legacyOnce            sync.Once
-	legacy                *legacyAPIClient
-	previewMu             sync.Mutex
-	previewSessions       map[string]*huangguoPreviewSession
+	rankings                rankingCache
+	cfg                     Config
+	client                  *http.Client
+	huangdouDetails         map[string]huangdouDetailEntry
+	huangdouDetailPending   map[string]*huangdouDetailCall
+	huangdouVIPProbes       map[string]huangdouVIPProbe
+	providerMu              sync.Mutex
+	providerHosts           map[string]string
+	discoveredProviderHosts map[string][]string
+	huangguoAIDiscoveredAt  time.Time
+	limiter                 *requestLimiter
+	proxyRouter             *proxyRouter
+	hongguoOnce             sync.Once
+	hongguo                 *hongguoAppClient
+	huangjuOnce             sync.Once
+	huangju                 *huangjuAPIClient
+	diagnostics             *diagnosticLog
+	apiMu                   sync.Mutex
+	apiBase                 string
+	apiFailures             map[string]time.Time
+	legacyOnce              sync.Once
+	legacy                  *legacyAPIClient
+	previewMu               sync.Mutex
+	previewSessions         map[string]*huangguoPreviewSession
 }
 
 func defaultConfig() Config { return Config{MaxPagesPerSort: 1, PageSize: 30, Retries: 2} }
@@ -106,6 +125,14 @@ type nativeInput struct {
 	Sequence         int64                   `json:"sequence"`
 	Force            bool                    `json:"force"`
 	Text             string                  `json:"text"`
+	FinishedURI      string                  `json:"finishedUri"`
+	FinishedPath     string                  `json:"finishedPath"`
+	FinishedBytes    int64                   `json:"finishedBytes"`
+	FinishedMime     string                  `json:"finishedMime"`
+	FinishedFolder   string                  `json:"finishedFolder"`
+	FinishedName     string                  `json:"finishedName"`
+	ReclaimedBytes   int64                   `json:"reclaimedBytes"`
+	MigratedCount    int                     `json:"migratedCount"`
 }
 
 type nativeCatalogResult struct {
@@ -131,6 +158,12 @@ type nativePlan struct {
 	Session         string            `json:"session,omitempty"`
 	RouteIndex      int               `json:"routeIndex"`
 	RouteCount      int               `json:"routeCount"`
+	JobID           string            `json:"jobId,omitempty"`
+	PublicPath      string            `json:"publicPath,omitempty"`
+	PublicBytes     int64             `json:"publicBytes,omitempty"`
+	PublicFolder    string            `json:"publicFolder,omitempty"`
+	PublicFile      string            `json:"publicFile,omitempty"`
+	PublicURI       string            `json:"publicUri,omitempty"`
 }
 
 type nativeEngine struct {
@@ -149,8 +182,6 @@ type nativeEngine struct {
 	catalogs         map[string][]nativeDrama
 	catalogStates    map[string]nativeCatalogState
 	categoryOptions  map[string][]nativeCategory
-	hongguoCatalog   *hongguoCatalogState
-	recommendations  map[string]nativeRecommendationState
 	catalogSaveError error
 	sourceSaveError  error
 	covers           *nativeCoverCache
@@ -161,8 +192,14 @@ type nativeEngine struct {
 	playbackCancel   context.CancelFunc
 	sourceTasks      map[string]*nativeSourceTask
 	sourceRecords    map[string]nativeSourceRecord
+	hongguoCatalog   *hongguoCatalogState
+	recommendations  map[string]nativeRecommendationState
 	sourceCatalogMu  sync.Mutex
 	sourceCatalogs   map[string]chan struct{}
+	migrationMu      sync.Mutex
+	migrationDone    bool
+	migrationReclaim int64
+	migrationCount   int
 }
 
 var nativeState struct {
@@ -269,6 +306,7 @@ func newNativeEngine(directory string) (*nativeEngine, error) {
 	engine.loadSourceRecords()
 	engine.covers = newNativeCoverCache(directory, d)
 	engine.downloads = newNativeDownloads(engine)
+	engine.loadMigration()
 	return engine, nil
 }
 
@@ -381,10 +419,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "cancelRead":
 		engine.cancelRead(input)
 		return true, nil
-	case "recommendations":
-		return engine.nativeRecommendations(ctx, input)
-	case "cachedRecommendations":
-		return engine.cachedRecommendations(input.Category)
 	case "rankingBoards":
 		boards := []rankingBoard{}
 		for _, board := range rankingBoards {
@@ -395,9 +429,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]any{"items": boards}, nil
 	case "rankings":
 		return engine.nativeRanking(ctx, input)
-	case "suggestions":
-		items, err := engine.suggestions(ctx, input.Query)
-		return map[string]any{"items": items}, err
+	case "recommendations":
+		return engine.nativeRecommendations(ctx, input)
+	case "cachedRecommendations":
+		return engine.cachedRecommendations(input.Category)
 	case "downloadDirectory":
 		engine.downloads.mu.Lock()
 		root := engine.downloads.root
@@ -407,6 +442,15 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.storage()
 	case "moveDownloads":
 		return true, engine.moveDownloads(ctx, input.Directory)
+	case "finishDownload":
+		return true, engine.downloads.finishDownload(input.JobID, input.FinishedURI, input.FinishedPath, input.FinishedBytes, input.FinishedMime, input.FinishedFolder, input.FinishedName)
+	case "migrationInfo":
+		return engine.migrationInfo(), nil
+	case "requeueFinished":
+		return true, engine.downloads.requeueFinished(input.JobID)
+	case "completeMigration":
+		engine.completeMigration(input.ReclaimedBytes, input.MigratedCount)
+		return true, nil
 	case "workLease":
 		count, err := engine.workLease(input.JobID, input.Command)
 		return map[string]int{"count": count}, err
@@ -431,8 +475,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "categories":
 		items, err := engine.nativeCategories(ctx, input.Source, input.Force)
 		return map[string]any{"items": items}, err
-	case "applyUpstreamConfig":
-		return true, setUpstreamConfig(engine.downloader.cfg.dataDir, input.Text)
+	case "placeholderTitles":
+		return engine.hasPlaceholderTitles(), nil
 	case "sourceStatus":
 		return engine.sourceStatus(input.Source), nil
 	case "sourceJob":
@@ -463,6 +507,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "release":
 		engine.nativeReleasePlayback(input.Session)
 		return true, nil
+	case "suggestions":
+		items, err := engine.suggestions(ctx, input.Query)
+		return map[string]any{"items": items}, err
+	case "applyUpstreamConfig":
+		return true, setUpstreamConfig(engine.downloader.cfg.dataDir, input.Text)
 	default:
 		return nil, errors.New("不支持的应用操作")
 	}
@@ -474,6 +523,10 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		return nativeCatalogResult{}, errors.New("请选择有效站源")
 	}
 	category := strings.TrimSpace(input.Category)
+	if name, retired := nativeAICategoryRetired[category]; retired && source == sourceHuangguoAI {
+		// 站点已下线该分类，明确告知而不是报“分类无效”，避免用户以为是软件出错。
+		return nativeCatalogResult{}, fmt.Errorf("「%s」分类已由站点下线，请改用其它分类", name)
+	}
 	if !validNativeCategory(source, category) {
 		return nativeCatalogResult{}, errors.New("内容分类无效")
 	}
@@ -528,10 +581,10 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 		items := append([]nativeDrama{}, engine.catalogs[source]...)
 		engine.mu.Unlock()
 		for _, item := range items {
-			text := hongguoSearchText(item.Title + " " + item.Description + " " + strings.Join(item.Tags, " "))
+			text := nativeSearchText(item.Title + " " + item.Description + " " + strings.Join(item.Tags, " "))
 			matches := true
 			for _, word := range strings.Fields(query) {
-				matches = matches && strings.Contains(text, hongguoSearchText(word))
+				matches = matches && strings.Contains(text, nativeSearchText(word))
 			}
 			if matches {
 				result.Items = append(result.Items, item)
@@ -588,7 +641,7 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 			result.HasMore = len(rows) >= 30
 		}
 	case sourceHuangguoAI:
-		items, result.HasMore, err = d.fetchHuangguoAICatalogPage(ctx, page, category)
+		items, result.HasMore, err = newHuangguoAIClient(d).fetchList(ctx, page, category)
 	case sourceHuangju:
 		items, result.HasMore, err = d.fetchHuangjuCatalogPage(ctx, page, category, "")
 	case sourceHuangguoVideo:
@@ -639,7 +692,7 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama nativeDrama)
 	var err error
 	switch source {
 	case sourceHuangguoAI:
-		raw, chapters, err = engine.downloader.fetchHuangguoAIDetail(ctx, sourceID)
+		raw, chapters, err = newHuangguoAIClient(engine.downloader).fetchDetail(ctx, sourceID)
 	case sourceHuangguoVideo:
 		raw, chapters, err = engine.downloader.fetchHuangguoVideoDetail(ctx, sourceID)
 	case sourceCloudFront:

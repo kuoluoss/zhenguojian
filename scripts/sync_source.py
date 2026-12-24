@@ -11,12 +11,12 @@ from pathlib import Path
 
 
 SOURCE_DIRECTORIES = {
-    '.github', 'lib', 'native', 'android', 'windows', 'ios', 'macos', 'linux',
+    '.github', 'config', 'lib', 'native', 'android', 'windows', 'ios', 'macos', 'linux',
     'web', 'assets', 'packages', 'scripts', 'test', 'test_driver', 'integration_test',
 }
 SOURCE_FILES = {
     '.gitattributes', '.gitignore', '.metadata', '.editorconfig',
-    'AGENTS.md', 'README.md', 'pubspec.yaml', 'pubspec.lock',
+    'AGENTS.md', 'README.md', 'pubspec.yaml', 'pubspec.lock', 'versions.json',
     'analysis_options.yaml', 'l10n.yaml', 'flutter_launcher_icons.yaml',
 }
 EXCLUDED_DIRECTORIES = {
@@ -48,7 +48,7 @@ EXCLUDED_PATHS = {
     'windows/flutter/generated_plugins.cmake',
 }
 REQUIRED_FILES = {
-    'AGENTS.md', 'README.md', 'pubspec.yaml', 'pubspec.lock', 'lib/main.dart',
+    'AGENTS.md', 'README.md', 'pubspec.yaml', 'pubspec.lock', 'versions.json', 'lib/main.dart',
     'native/go.mod', 'native/go.sum', 'native/bridge/main.go',
     'android/app/build.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties',
     'windows/CMakeLists.txt', 'windows/flutter/CMakeLists.txt',

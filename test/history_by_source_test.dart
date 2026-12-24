@@ -34,40 +34,40 @@ void main() {
     final store = await create();
     await store.setSource('huangdou');
     expect(store.activeSourceIds, {'huangdou'});
-    await store.setSource('hongguo');
-    expect(store.activeSourceIds, {'hongguo'});
+    await store.setSource('huangdou');
+    expect(store.activeSourceIds, {'huangdou'});
   });
 
   test('activeSourceIds uses multi selection when enabled', () async {
     if (!allSourcesEnabled) return;
     final store = await create();
-    await store.setMultiSources(['hongguo', 'huangdou']);
-    expect(store.activeSourceIds, {'hongguo', 'huangdou'});
+    await store.setMultiSources(['huangdou', 'languo']);
+    expect(store.activeSourceIds, {'huangdou', 'languo'});
     await store.setMultiSources(const []);
-    expect(store.activeSourceIds, {'hongguo'});
+    expect(store.activeSourceIds, {'huangdou'});
   });
 
   test('clearHistory only removes entries of the given sources', () async {
     if (!allSourcesEnabled) return;
     final store = await create();
-    final red = drama('hongguo', 'a', '红果剧');
-    final dou = drama('huangdou', 'b', '黄豆剧');
+    final red = drama('huangdou', 'a', '黄豆剧');
+    final dou = drama('languo', 'b', '蓝果剧');
     await store.saveWatch(watch(red));
     await store.saveWatch(watch(dou));
     expect(store.history, hasLength(2));
 
-    await store.clearHistory(sources: const {'hongguo'});
-    expect(store.history.map((entry) => entry.drama.source), ['huangdou']);
+    await store.clearHistory(sources: const {'huangdou'});
+    expect(store.history.map((entry) => entry.drama.source), ['languo']);
 
     final restarted = LocalStore(store.preferences);
     addTearDown(restarted.dispose);
-    expect(restarted.history.map((entry) => entry.drama.source), ['huangdou']);
+    expect(restarted.history.map((entry) => entry.drama.source), ['languo']);
   });
 
   test('clearHistory keeps every source when no filter is passed', () async {
     if (!allSourcesEnabled) return;
     final store = await create();
-    await store.saveWatch(watch(drama('hongguo', 'a', '红果剧')));
+    await store.saveWatch(watch(drama('huangdou', 'a', '黄豆剧')));
     await store.saveWatch(watch(drama('huangdou', 'b', '黄豆剧')));
     await store.clearHistory();
     expect(store.history, isEmpty);

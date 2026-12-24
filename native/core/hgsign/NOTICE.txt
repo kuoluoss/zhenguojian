@@ -1,0 +1,21 @@
+Third-party notice for the vendored package in this directory (core/hgsign).
+
+Source: https://github.com/margbug01/MyDouyin
+Path:   internal/hg/hgsign (copied verbatim; upstream commit 8a01f1b85741296c4b733eff7deaac3daaa5c744, 2026-12-24)
+Author: MyDouyin Authors / margbug01
+
+MyDouyin
+Copyright 2026 margbug01
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy at
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied.
+
+The package's own doc.go states that its core primitives were copied by
+MyDouyin from github.com/margbug01/openhongguo (Apache-2.0). The full Apache
+License text is in the project root LICENSE-compatible notice file
+THIRD_PARTY_LICENSES.md at the repository root.

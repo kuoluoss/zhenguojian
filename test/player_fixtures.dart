@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:duanju_app/models.dart';
+import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'fixtures.dart';
@@ -73,6 +74,11 @@ class ScriptedPlayer extends PlatformPlayer {
     volumeController.add(volume);
   }
 
+  void reportPosition(Duration position) {
+    state = state.copyWith(position: position);
+    positionController.add(position);
+  }
+
   void finishEpisode() {
     state = state.copyWith(
       position: state.duration,
@@ -116,6 +122,9 @@ class ScriptedPlayer extends PlatformPlayer {
     disposed = true;
     await super.dispose();
   }
+
+  @override
+  Future<int> get handle async => 1;
 }
 
 class RouteRepository extends FixtureRepository {
@@ -168,3 +177,11 @@ class RouteRepository extends FixtureRepository {
     active.remove(session);
   }
 }
+
+/// 测试用播放器工厂：注入给 DuanjuApp.feedPlayerFactory，
+/// 避免竖滑流在测试环境创建真实 Player（会触发 MediaKit 未初始化）。
+Player feedPlayerFactoryForTest() => Player(platformPlayer: ScriptedPlayer());
+
+/// 测试用视频层：非空时 VerticalFeedScreen 不再创建 VideoController
+/// （它会走原生 platform channel，测试环境必然失败）。
+Widget feedVideoBuilderForTest(Widget controls) => const SizedBox.shrink();

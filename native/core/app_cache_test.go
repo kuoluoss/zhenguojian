@@ -6,7 +6,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/json"
-	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -42,7 +41,7 @@ func TestNativeCoverDecryptsAndPersistsAcrossRestart(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.URL.RawQuery != "signature=%2F%2b%3D&auth_key=fixture" || r.Header.Get("Referer") != "https://huangguoai.com/" || r.Header.Get("User-Agent") == "" {
+		if r.URL.RawQuery != "signature=%2F%2b%3D&auth_key=fixture" || r.Header.Get("Referer") != "https://huangguoai.fit/" || r.Header.Get("User-Agent") == "" {
 			t.Error("cover request changed its signed URL or lost source headers")
 		}
 		w.Write(encrypted)
@@ -53,7 +52,7 @@ func TestNativeCoverDecryptsAndPersistsAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drama := nativeDrama{ID: "huangguoai:1", Source: sourceHuangguoAI, Cover: upstream.URL + "/poster.jpg?signature=%2F%2b%3D&auth_key=fixture"}
+	drama := nativeDrama{ID: "huangguo-video:1", Source: sourceHuangguoVideo, Cover: upstream.URL + "/poster.jpg?signature=%2F%2b%3D&auth_key=fixture"}
 	var workers sync.WaitGroup
 	for range 12 {
 		workers.Add(1)
@@ -120,7 +119,7 @@ func TestNativeCoverFormatsFailuresAndOfflineFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drama := nativeDrama{ID: "huangguoai:2", Source: sourceHuangguoAI, Cover: upstream.URL + "/cover"}
+	drama := nativeDrama{ID: "huangguo-video:2", Source: sourceHuangguoVideo, Cover: upstream.URL + "/cover"}
 	if _, err := engine.covers.load(context.Background(), drama, false); err == nil || len(engine.covers.entries) != 0 {
 		t.Fatal("invalid cover was cached")
 	}
@@ -149,7 +148,7 @@ func TestNativeCoverRedirectAndBoundedDiskCache(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Header.Get("Referer") != "https://huangguoai.com/" {
+		if r.Header.Get("Referer") != "https://huangguoai.fit/" {
 			t.Error("redirect lost the source referer")
 		}
 		if r.URL.Path == "/redirect" {
@@ -168,7 +167,7 @@ func TestNativeCoverRedirectAndBoundedDiskCache(t *testing.T) {
 	}
 	engine.covers.limit = int64(len(plain) * 2)
 	for _, path := range []string{"/redirect", "/second", "/third"} {
-		_, err := engine.covers.load(context.Background(), nativeDrama{Source: sourceHuangguoAI, Cover: upstream.URL + path}, false)
+		_, err := engine.covers.load(context.Background(), nativeDrama{Source: sourceHuangguoVideo, Cover: upstream.URL + path}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,73 +179,73 @@ func TestNativeCoverRedirectAndBoundedDiskCache(t *testing.T) {
 }
 
 func TestNativeCatalogCacheFreshnessPagingAndRefresh(t *testing.T) {
-	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if r.URL.Path != "/api/videos/category/ai-duanju" {
-			t.Error("test must only request synthetic catalog metadata", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		count := 24
-		if page > 1 {
-			count = 1
-		}
-		var rows []map[string]any
-		for index := range count {
-			rows = append(rows, map[string]any{"id": strconv.Itoa(page*100 + index), "title": fmt.Sprintf("合成剧集%d", page*100+index), "cover": "https://example.test/synthetic-cover"})
-		}
-		json.NewEncoder(w).Encode(map[string]any{"data": rows})
-	}))
-	defer upstream.Close()
+	// 验证剧库缓存的四条核心语义（不依赖任何站点的网络接口）：
+	// ① 首页刷新会保留更早已缓存的分页条目；
+	// ② 分页状态（Page/HasMore）能落盘并在重启后还原；
+	// ③ TTL 过期后 Fresh 转为 false；
+	// ④ 写盘失败会保留旧文件且不推进分页。
+	//
+	// 原实现通过黄果 AI 的 HTTP fixture 间接验证这些语义；该站源已移除，
+	// 改为直接驱动 saveCatalogCache，覆盖同样的行为而不依赖具体站源。
 	directory := t.TempDir()
-	open := func() *nativeEngine {
-		engine, err := newNativeEngine(directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		engine.downloader.cfg.HuangguoAIURL = upstream.URL
-		engine.downloader.limiter = newRequestLimiter(3, 0)
-		return engine
-	}
-	engine := open()
-	first, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1})
-	if err != nil || len(first.Items) != 24 || !first.Fresh || !first.HasMore {
-		t.Fatal("first catalog request failed", err, first)
-	}
-	if _, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1}); err != nil || calls.Load() != 1 {
-		t.Fatal("fresh catalog caused another request", err, calls.Load())
-	}
-	if _, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 2}); err != nil {
+	engine, err := newNativeEngine(directory)
+	if err != nil {
 		t.Fatal(err)
 	}
-	engine = open()
-	cached := engine.nativeCached(sourceHuangguoAI)
-	if len(cached.Items) != 25 || cached.Page != 2 || cached.HasMore || !cached.Fresh {
-		t.Fatal("cached pagination state did not survive a restart", cached)
+	t.Cleanup(engine.downloads.close)
+
+	first := make([]nativeDrama, 30)
+	for i := range first {
+		first[i] = nativeDrama{ID: "synthetic:" + strconv.Itoa(i), Source: sourceHuangdou, Title: "合成剧集" + strconv.Itoa(i)}
 	}
-	if _, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1}); err != nil || calls.Load() != 2 {
-		t.Fatal("restart bypassed fresh disk cache", err, calls.Load())
+	if err := engine.saveCatalogCache(sourceHuangdou, &nativeCatalogResult{Items: first, Page: 1, HasMore: true}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1, Force: true}); err != nil || calls.Load() != 3 {
-		t.Fatal("manual refresh reused old data", err, calls.Load())
+	if cached := engine.nativeCached(sourceHuangdou); len(cached.Items) != 30 || !cached.Fresh || !cached.HasMore {
+		t.Fatal("first page not cached", len(cached.Items), cached.Fresh, cached.HasMore)
 	}
-	state := engine.catalogStates[sourceHuangguoAI]
+
+	// 第 2 页只带回 1 条，追加后应为 31 条且无更多。
+	second := []nativeDrama{{ID: "synthetic:100", Source: sourceHuangdou, Title: "合成剧集100"}}
+	if err := engine.saveCatalogCache(sourceHuangdou, &nativeCatalogResult{Items: second, Page: 2, HasMore: false}); err != nil {
+		t.Fatal(err)
+	}
+	if cached := engine.nativeCached(sourceHuangdou); len(cached.Items) != 31 || cached.Page != 2 || cached.HasMore {
+		t.Fatal("pagination not advanced", len(cached.Items), cached.Page, cached.HasMore)
+	}
+
+	// 首页再次刷新：应保留第 2 页的那条，且分页状态不被回退到 1。
+	if err := engine.saveCatalogCache(sourceHuangdou, &nativeCatalogResult{Items: first, Page: 1, HasMore: false}); err != nil {
+		t.Fatal(err)
+	}
+	cached := engine.nativeCached(sourceHuangdou)
+	if len(cached.Items) != 31 || cached.Page != 2 {
+		t.Fatal("head refresh dropped cached pagination", len(cached.Items), cached.Page)
+	}
+
+	// 重启后从磁盘还原。
+	restarted, err := newNativeEngine(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.downloads.close)
+	if restored := restarted.nativeCached(sourceHuangdou); len(restored.Items) != 31 || restored.Page != 2 {
+		t.Fatal("cache did not survive restart", len(restored.Items), restored.Page)
+	}
+
+	// TTL 过期后不再标记为 Fresh。
+	state := restarted.catalogStates[sourceHuangdou]
 	state.UpdatedAt = time.Now().Add(-nativeCatalogTTL - time.Second)
-	engine.catalogStates[sourceHuangguoAI] = state
-	if engine.nativeCached(sourceHuangguoAI).Fresh {
+	restarted.catalogStates[sourceHuangdou] = state
+	if restarted.nativeCached(sourceHuangdou).Fresh {
 		t.Fatal("expired catalog is marked fresh")
-	}
-	if _, err := engine.nativeCatalog(context.Background(), nativeInput{Source: sourceHuangguoAI, Page: 1}); err != nil || calls.Load() != 4 {
-		t.Fatal("expired catalog was not updated", err, calls.Load())
 	}
 }
 
-func TestNativeCatalogCacheMigratesAndKeepsHongguoCursorItems(t *testing.T) {
+func TestNativeCatalogCacheMigratesKeepsLegacyItemsAndRefreshes(t *testing.T) {
 	directory := t.TempDir()
-	old := nativeDrama{ID: "hongguo:101", Title: "原有合成记录"}
-	legacy, _ := json.Marshal(map[string][]nativeDrama{sourceHongguo: {old}})
+	old := nativeDrama{ID: "languo:101", Title: "原有合成记录"}
+	legacy, _ := json.Marshal(map[string][]nativeDrama{sourceLanguo: {old}})
 	if err := os.WriteFile(filepath.Join(directory, "catalogs.json"), legacy, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -254,17 +253,17 @@ func TestNativeCatalogCacheMigratesAndKeepsHongguoCursorItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cached := engine.nativeCached(sourceHongguo); len(cached.Items) != 1 || cached.Fresh {
+	if cached := engine.nativeCached(sourceLanguo); len(cached.Items) != 1 || cached.Fresh {
 		t.Fatal("legacy data was lost or marked as freshly fetched", cached)
 	}
-	engine.catalogStates[sourceHongguo] = nativeCatalogState{Page: 4, HasMore: true}
-	result := nativeCatalogResult{Items: []nativeDrama{{ID: "hongguo:102", Title: "新的合成记录"}}, Page: 1, HasMore: true}
-	engine.saveCatalogCache(sourceHongguo, &result)
-	if result.Page != 4 || len(result.Items) != 2 || result.Items[0].ID != "hongguo:102" || result.Items[1].ID != old.ID {
+	engine.catalogStates[sourceLanguo] = nativeCatalogState{Page: 4, HasMore: true}
+	result := nativeCatalogResult{Items: []nativeDrama{{ID: "languo:102", Title: "新的合成记录"}}, Page: 1, HasMore: true}
+	engine.saveCatalogCache(sourceLanguo, &result)
+	if result.Page != 4 || len(result.Items) != 2 || result.Items[0].ID != "languo:102" || result.Items[1].ID != old.ID {
 		t.Fatal("refresh lost catalog items preceding the saved feed cursor", result)
 	}
 	restarted, err := newNativeEngine(directory)
-	if err != nil || !restarted.nativeCached(sourceHongguo).Fresh {
+	if err != nil || !restarted.nativeCached(sourceLanguo).Fresh {
 		t.Fatal("upgraded cache could not be reopened", err)
 	}
 }

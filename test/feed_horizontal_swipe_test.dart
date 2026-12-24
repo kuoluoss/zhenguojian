@@ -9,15 +9,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fixtures.dart';
 import 'player_fixtures.dart';
 
-const _a = Drama(id: 'hongguo:1', source: 'hongguo', title: '甲剧', episodes: 3);
-const _b = Drama(id: 'hongguo:2', source: 'hongguo', title: '乙剧', episodes: 3);
-const _c = Drama(id: 'hongguo:3', source: 'hongguo', title: '丙剧', episodes: 3);
+const _a = Drama(id: 'huangdou:1', source: 'huangdou', title: '甲剧', episodes: 3);
+const _b = Drama(id: 'huangdou:2', source: 'huangdou', title: '乙剧', episodes: 3);
+const _c = Drama(id: 'huangdou:3', source: 'huangdou', title: '丙剧', episodes: 3);
 
 class _Repo extends FixtureRepository {
   @override
   Future<CatalogPage> recommendations(
     String genre, {
     bool more = false,
+    bool force = false,
+  }) async => CatalogPage(const [_a, _b, _c]);
+
+  @override
+  Future<CatalogPage> feedCatalog(
+    String source, {
+    int page = 1,
     bool force = false,
   }) async => CatalogPage(const [_a, _b, _c]);
 

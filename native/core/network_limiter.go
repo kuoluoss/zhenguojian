@@ -160,8 +160,16 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 			}
 		}
 		lowPriorityReady := !background || limiter.foregroundWaiting == 0 && limiter.active == 0
-		if lowPriorityReady && !gate.busy && limiter.active < limiter.concurrency && delay <= 0 {
-			gate.busy = true
+		// 同一站源允许并发多个请求（受全局 concurrency 约束），只保留最小间隔节流。
+		//
+		// 旧实现在这里还有 `!gate.busy`，等于给每个站源加了一把互斥锁：
+		// 同一站源同时只能有 1 个请求在飞。资料补齐改成并发后，
+		// 4 个 goroutine 会被这把锁串行化，实测表现为进度长时间停在同一数字
+		// （21/98 卡住一分钟以上）——并发形同虚设。
+		//
+		// 去掉 gate.busy 后，节流完全由 interval（最小间隔）与 concurrency
+		// （全局并发上限）控制，既能真正并发，也不会对站点造成突发压力。
+		if lowPriorityReady && limiter.active < limiter.concurrency && delay <= 0 {
 			gate.lastStart = time.Now()
 			limiter.active++
 			limiter.mu.Unlock()
@@ -189,7 +197,6 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 		once.Do(func() {
 			limiter.mu.Lock()
 			limiter.active--
-			gate.busy = false
 			if !background {
 				limiter.lastForeground = time.Now()
 			}
@@ -246,10 +253,15 @@ func (d *Downloader) doCatalogRequestWithTimeout(request *http.Request, timeout 
 func (d *Downloader) doPreparedCatalogRequest(request *http.Request, timeout time.Duration, prepare func(*http.Request)) (*http.Response, error) {
 	if background, _ := request.Context().Value(backgroundCatalogKey{}).(bool); background && (timeout <= 0 || timeout > 8*time.Second) {
 		timeout = 8 * time.Second
-		// 黄果剧场（huangguoai.fit）经 Cloudflare，直连响应常需 10~25 秒；
-		// 按后台 8 秒上限会稳定误判超时，这里单独放宽。
-		if strings.HasSuffix(strings.ToLower(request.URL.Hostname()), "huangguoai.fit") {
-			timeout = 25 * time.Second
+		// 部分站点在后台任务里固定 8 秒不够，会稳定误判超时：
+		// - 黄果剧场（huangguoai.fit）经 Cloudflare，直连常需 10~25 秒；
+		// - 黄剧（api.huangju.net）首次连接实测需 20 秒以上，8 秒会 EOF 失败
+		//   并让整轮更新中断（表现为「黄剧连接失败：auth/guest: EOF」）。
+		host := strings.ToLower(request.URL.Hostname())
+		if strings.HasSuffix(host, "huangguoai.fit") || host == "api.huangju.net" || host == "huangju.net" {
+			// 黄剧接口抖动很大：实测同一请求 0.8 秒成功、40 秒超时交替出现，
+			// 25 秒仍会周期性失败。放宽到 45 秒，配合上层重试提高成功率。
+			timeout = 45 * time.Second
 		}
 	}
 	base := request.Context()

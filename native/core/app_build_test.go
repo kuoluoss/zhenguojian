@@ -12,8 +12,8 @@ import (
 )
 
 func TestNativeBuildAuthorization(t *testing.T) {
-	for _, source := range []string{sourceHongguo, sourceHuangdou, sourceHuangguoVideo, sourceHuangguoAI, sourceCloudFront, "unknown"} {
-		allowed := source == sourceHongguo || editionAllSources() && source != "unknown"
+	for _, source := range []string{sourceHuangdou, sourceHuangguoVideo, sourceHuangguoVideo, sourceCloudFront, sourceLanguo, "unknown"} {
+		allowed := source != "unknown" && (editionAllSources() || source == sourceLanguo)
 		for _, action := range []string{"catalog", "cached", "sourceStatus", "sourceJob", "cancelSourceJob", "detail", "cover", "resolve", "enqueueDownloads", "localPlayback"} {
 			input := nativeInput{Action: action, Source: source, Drama: nativeDrama{ID: source + ":123", Source: source}}
 			err := nativeAuthorizeInput(input)
@@ -23,9 +23,9 @@ func TestNativeBuildAuthorization(t *testing.T) {
 		}
 	}
 	for _, input := range []nativeInput{
-		{Action: "resolve", Drama: nativeDrama{ID: "huangdou:123", Source: sourceHongguo}},
-		{Action: "resolve", Drama: nativeDrama{ID: "hongguo:123", Source: sourceHongguo}, Chapter: Chapter{Source: sourceHuangdou}},
-		{Action: "resolve", Drama: nativeDrama{ID: "hongguo:123", Source: sourceHongguo}, Chapter: Chapter{ID: "huangdou:123:1"}},
+		{Action: "resolve", Drama: nativeDrama{ID: "huangdou:123", Source: sourceLanguo}},
+		{Action: "resolve", Drama: nativeDrama{ID: "languo:123", Source: sourceLanguo}, Chapter: Chapter{Source: sourceHuangdou}},
+		{Action: "resolve", Drama: nativeDrama{ID: "languo:123", Source: sourceLanguo}, Chapter: Chapter{ID: "huangdou:123:1"}},
 	} {
 		if !errors.Is(nativeAuthorizeInput(input), errNativeBuildSource) {
 			t.Fatal("mismatched source passed native authorization")
@@ -42,7 +42,7 @@ func TestNativeBuildAuthorization(t *testing.T) {
 func TestNativeBuildPreservesForeignDownloadRecordsAndRestrictsScheduling(t *testing.T) {
 	manager := downloadTestManager(t)
 	records := []*nativeDownloadRecord{}
-	for index, source := range []string{sourceHongguo, sourceHuangdou, sourceHuangguoVideo, sourceHuangguoAI, sourceCloudFront} {
+	for index, source := range []string{sourceHuangdou, sourceHuangguoVideo, sourceCloudFront, sourceLanguo} {
 		drama := nativeDrama{ID: source + ":123", Source: source, Title: "合成下载"}
 		record := &nativeDownloadRecord{nativeDownloadJob: nativeDownloadJob{
 			ID: nativeDownloadID(drama.ID, 1), Drama: drama, Index: 1,
@@ -62,7 +62,7 @@ func TestNativeBuildPreservesForeignDownloadRecordsAndRestrictsScheduling(t *tes
 	jobs, err := reopened.snapshot()
 	expected := 1
 	if editionAllSources() {
-		expected = 5
+		expected = 4
 	}
 	if err != nil || len(jobs) != expected {
 		t.Fatalf("wrong visible downloads: %v, %v", jobs, err)
@@ -92,8 +92,13 @@ func TestNativeBuildPreservesForeignDownloadRecordsAndRestrictsScheduling(t *tes
 			t.Fatal("allowed download did not start")
 		}
 	}
-	if !seen[sourceHongguo] || editionAllSources() && !seen[sourceHuangdou] {
-		t.Fatalf("wrong sources scheduled: %v", seen)
+	if len(seen) == 0 {
+		t.Fatalf("no allowed source was scheduled: %v", seen)
+	}
+	for source := range seen {
+		if !nativeSourceAvailable(source) {
+			t.Fatalf("disallowed source was scheduled: %s", source)
+		}
 	}
 	if !editionAllSources() {
 		reopened.mu.Lock()

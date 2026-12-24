@@ -12,7 +12,6 @@ import 'core_bridge.dart';
 import 'detail_screen.dart';
 import 'follow_state.dart';
 import 'lan_controller.dart';
-import 'lan_models.dart';
 import 'lan_screen.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -31,7 +30,6 @@ enum _FsGesture { none, seek, brightness, volume, episode }
 /// 首页：竖滑视频流（短视频式沉浸浏览）。
 ///
 /// 数据来源跟随首页当前站源：
-/// - 红果 → 官方推荐流（真正的随机推荐）；
 /// - 其他站源 → 目录列表 + 本地随机打乱；
 /// - 全部站源 → 各源混合后再打乱。
 ///
@@ -50,7 +48,6 @@ class VerticalFeedScreen extends StatefulWidget {
     this.embedded = false,
     this.active = true,
     this.sources = const [],
-    this.hongguoGenres,
     this.playerFactory,
     this.videoBuilder,
     this.refreshSignal,
@@ -61,6 +58,7 @@ class VerticalFeedScreen extends StatefulWidget {
     this.localOnly = false,
     this.mediaId,
     this.handoff,
+    this.hongguoGenres,
   });
 
   final AppRepository repository;
@@ -78,6 +76,15 @@ class VerticalFeedScreen extends StatefulWidget {
   /// 与老播放器（`player_screen.dart` 的 `handoff`）语义完全一致，
   /// 迁移时保持协议不变，避免两台设备版本不一致时握手失败。
   final LanIncomingPlayback? handoff;
+
+  /// 红果推荐流要取的分类（0.7.2，`XQ-0106`）。
+  ///
+  /// null 表示默认三类混合（真人剧 + 漫剧 + AI 剧）。
+  /// 用户选「真人剧」时传 `['short_play']`；选「漫剧」时传
+  /// `['comic_series', 'ai_series']`（漫剧含 AI 剧）。
+  ///
+  /// 这套分类**只有红果支持**，首页只在"单独选中红果"时才传非空值。
+  final List<String>? hongguoGenres;
 
   /// 测试用：替换视频渲染层。
   ///
@@ -125,15 +132,6 @@ class VerticalFeedScreen extends StatefulWidget {
   /// 当前生效的站源集合（由首页传入，随站源切换变化）。
   final List<SourceSite> sources;
 
-  /// 红果推荐流要取的分类（0.7.2，`XQ-0106`）。
-  ///
-  /// null 表示默认三类混合（真人剧 + 漫剧 + AI 剧）。
-  /// 用户选「真人剧」时传 `['short_play']`；选「漫剧」时传
-  /// `['comic_series', 'ai_series']`（漫剧含 AI 剧）。
-  ///
-  /// 这套分类**只有红果支持**，首页只在"单独选中红果"时才传非空值。
-  final List<String>? hongguoGenres;
-
   /// 测试用：注入假播放器，避免依赖原生库。
   @visibleForTesting
   final Player Function()? playerFactory;
@@ -150,17 +148,12 @@ class VerticalFeedScreen extends StatefulWidget {
 
 class _VerticalFeedScreenState extends State<VerticalFeedScreen>
     with SingleTickerProviderStateMixin {
-  /// 红果官方推荐流支持的分类（三类混合随机）。
-  static const _hongguoGenres = ['short_play', 'comic_series', 'ai_series'];
-
   final _controller = PageController();
   final _focus = FocusNode(debugLabel: 'vertical-feed');
   final _random = math.Random();
 
   /// 本次会话是否手动点过播放（0.7.3，`XQ-0107`）。
   ///
-  /// 放在父级是为了**跨页共享**：移动网络下第一页要用户点一下才播；
-  /// 点过之后，后续切集/切部不再拦截（用户明确选"本次继续自动连播"）。
   final _manualPlayed = ValueNotifier<bool>(false);
 
   /// 本次会话是否已经"越过第一个视频"（0.7.12，`XQ-0119`）。
@@ -244,6 +237,9 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
   /// 避免用户无限等待一个实际上已经失败的请求。
   static const _switchTimeout = Duration(minutes: 2);
 
+  /// 红果官方推荐流支持的分类（三类混合随机）。
+  static const _hongguoGenres = ['short_play', 'comic_series', 'ai_series'];
+
   /// 站源切换提示的刷新计时器（每秒刷新已等待秒数）。
   void _startSwitchTicker(String target) {
     _switchTicker?.cancel();
@@ -280,7 +276,7 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
 
   /// 首页取流失败时，是否已临时借用「已授权但未选中」的站源兜底（0.7.18）。
   ///
-  /// 目的：红果等单个源抽风时，首页不应整页空白——只要用户还有其他已授权源，
+  /// 目的：单个源抽风时，首页不应整页空白——只要用户还有其他已授权源，
   /// 就自动改用全部可用源再取一次，保证首页始终有内容。
   bool _borrowAllSources = false;
 
@@ -302,7 +298,7 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
   /// 取流失败/为空时尝试借用其他已授权源；返回 true 表示已触发重载。
   ///
   /// 注意：用户**明确只选了一个源组**时不借用。
-  /// 否则「选中蓝果 → 蓝果取不到 → 借来红果」，表现为「选蓝果却播红果」，
+  /// 否则「选中蓝果 → 蓝果取不到 → 借来其他源」，表现为「选蓝果却播别的源」，
   /// 是明确的错误行为（不能让兜底掩盖用户的选择）。
   bool _tryBorrowSources() {
     if (_borrowAllSources || widget.singleDrama != null) return false;
@@ -365,6 +361,12 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
       oldWidget.refreshSignal?.removeListener(_onRefreshSignal);
       widget.refreshSignal?.addListener(_onRefreshSignal);
     }
+    // 0.7.2（XQ-0106）：剧类筛选变化 → 换一批内容。
+    final oldGenres = (oldWidget.hongguoGenres ?? const <String>[]).join(',');
+    final newGenres = (widget.hongguoGenres ?? const <String>[]).join(',');
+    if (oldGenres != newGenres) {
+      _reset(force: true);
+    }
     if (_signatureOf(oldWidget.sources) != _signatureOf(widget.sources)) {
       // 0.2.27：切源时带上目标站源名，让加载页显示"正在切换到 XX…"，
       // 避免用户产生"切了却没反应"的错觉（用户真机反馈第 5 条）。
@@ -375,12 +377,6 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
           ? '全部站源'
           : (names.isEmpty ? '' : names.first.name);
       _reset(switchTo: label.isEmpty ? null : label);
-    }
-    // 0.7.2（XQ-0106）：剧类筛选变化 → 换一批内容。
-    final oldGenres = (oldWidget.hongguoGenres ?? const <String>[]).join(',');
-    final newGenres = (widget.hongguoGenres ?? const <String>[]).join(',');
-    if (oldGenres != newGenres) {
-      _reset(force: true);
     }
   }
 
@@ -526,11 +522,11 @@ class _VerticalFeedScreenState extends State<VerticalFeedScreen>
 
   /// 拉取一批剧集。
   ///
-  /// 单源红果走官方推荐流（真随机）；其余情况读取目录分页，
+  /// 读取目录分页，
   /// 多源交错合并后再本地打乱。
   ///
   /// 注意：多个站源**并行**请求。原先是 `for` 循环里逐个 await，
-  /// 4 个源就要等 4 次往返，这是"其他源比红果慢很多"的主因。
+  /// 4 个源就要等 4 次往返，这是"多源比单源慢很多"的主因。
   Future<_FeedBatch> _fetch(
     List<SourceSite> sources,
     int page, {
@@ -2013,45 +2009,12 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
   }
 
   /// 只为当前页创建播放器，避免同时持有多个实例。
-  bool _ensurePlayer() {
-    if (_player != null) return true;
-    // 0.3.5：只有当页面**当前可见**、且没有处于"已释放等待重建"状态时才建。
-    // `_playerReleased` 由 `_releasePlayer` 置位；页面重新可见时
-    // `didUpdateWidget` 会先调用 `_resumeAfterRelease()` 把它清掉再加载，
-    // 这样"滑走时放弃的加载"不会永久停住。
-    if (!widget.active || _closed || _playerReleased) return false;
-    final player =
-        widget.playerFactory?.call() ??
-        Player(
-          configuration: const PlayerConfiguration(
-            bufferSize: 32 * 1024 * 1024,
-          ),
-        );
-    _player = player;
-    // 测试环境注入视频层时不去创建 VideoController：
-    // 它会调用原生 platform channel，在测试里必然失败并污染用例结果。
-    _video = widget.videoBuilder == null ? VideoController(player) : null;
-    final interactions = PlayerInteractions(
-      player: player,
-      available: () =>
-          !_closed &&
-          !_loading &&
-          _error == null &&
-          widget.active &&
-          !_panelOpen,
-      baseSpeed: () => _speed,
-      onTogglePlayback: _togglePlayback,
-      onFullscreen: () {},
-      // 上下滑动切集（0.2.31，用户方案 B：只切集、不切剧）。
-      //
-      // 说明：这里原先返回空字符串，等于「上下滑切集」从未接通。
-      // 竖滑主界面靠外层 PageView 切集，全屏是独立路由、不受 PageView 影响，
-      // 因此全屏里上下滑必须由本回调承担（用户反馈第 1 条）。
-      // [direction] 1 = 上滑（下一集），-1 = 下滑（上一集）。
-      onEpisode: _swipeEpisode,
-      onSeek: _seekTo,
-    )..addListener(_interactionChanged);
-    _interactions = interactions;
+
+  /// 启动播放期间的周期任务：进度保存与健康检查。
+  ///
+  /// 页面切到其他标签时必须停下（见 [didUpdateWidget]），
+  /// 否则不可见的标签会一直空转，测试里的 `pumpAndSettle` 也永远等不到静止。
+  void _startPlaybackTimers() {
     // 观看记录：定时保存（5 秒一次，与旧播放器一致）。
     // 暂停、切集、切页、退出时另有强制保存，保证进度不丢。
     _saveTimer?.cancel();
@@ -2125,7 +2088,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         unawaited(_recover());
         return;
       }
-
+  
       // 兜底四（0.7.7）：**报告在播但一直拿不到画面尺寸**（弱网首帧迟迟不来）。
       // 这种状态三条旧兜底都覆盖不到（playing=true 又没过 stalled 阈值），
       // 表现为纯黑屏长时间不恢复。
@@ -2144,7 +2107,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       } else {
         _noFrameTicks = 0;
       }
-
+  
       // 兜底三（0.6.11 新增，用户反馈"偶发下一个视频纯黑无文字、不播放"）：
       //
       // 覆盖前两条**都管不到**的盲区：
@@ -2175,6 +2138,47 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         _stalledTicks = 0;
       }
     });
+  }
+  bool _ensurePlayer() {
+    if (_player != null) return true;
+    // 0.3.5：只有当页面**当前可见**、且没有处于"已释放等待重建"状态时才建。
+    // `_playerReleased` 由 `_releasePlayer` 置位；页面重新可见时
+    // `didUpdateWidget` 会先调用 `_resumeAfterRelease()` 把它清掉再加载，
+    // 这样"滑走时放弃的加载"不会永久停住。
+    if (!widget.active || _closed || _playerReleased) return false;
+    final player =
+        widget.playerFactory?.call() ??
+        Player(
+          configuration: const PlayerConfiguration(
+            bufferSize: 32 * 1024 * 1024,
+          ),
+        );
+    _player = player;
+    // 测试环境注入视频层时不去创建 VideoController：
+    // 它会调用原生 platform channel，在测试里必然失败并污染用例结果。
+    _video = widget.videoBuilder == null ? VideoController(player) : null;
+    final interactions = PlayerInteractions(
+      player: player,
+      available: () =>
+          !_closed &&
+          !_loading &&
+          _error == null &&
+          widget.active &&
+          !_panelOpen,
+      baseSpeed: () => _speed,
+      onTogglePlayback: _togglePlayback,
+      onFullscreen: () {},
+      // 上下滑动切集（0.2.31，用户方案 B：只切集、不切剧）。
+      //
+      // 说明：这里原先返回空字符串，等于「上下滑切集」从未接通。
+      // 竖滑主界面靠外层 PageView 切集，全屏是独立路由、不受 PageView 影响，
+      // 因此全屏里上下滑必须由本回调承担（用户反馈第 1 条）。
+      // [direction] 1 = 上滑（下一集），-1 = 下滑（上一集）。
+      onEpisode: _swipeEpisode,
+      onSeek: _seekTo,
+    )..addListener(_interactionChanged);
+    _interactions = interactions;
+    _startPlaybackTimers();
     for (final stream in [
       player.stream.position,
       player.stream.duration,
@@ -4248,11 +4252,18 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
                     ),
                     // 与竖屏主层保持一致（0.6.11）：补上"已就绪但无画面"的兜底，
                     // 避免全屏时出现纯黑无文字。
-                    if (_loading ||
-                        (_awaitingFirstFrame && !(_player?.state.playing ?? false)) ||
-                        // 0.7.13：改为判断"是否出过画面"。此前看 `width <= 0`，
-                        // 而部分流始终不报宽高 → 正常播放时提示也一直挂着。
-                        (!_userPaused && _ready && _error == null && !_hasVideoFrame))
+                    // 本页不在前台时不渲染加载提示：它在 IndexedStack 里保持存活，
+                    // 若继续渲染，里面的旋转动画会让测试的 pumpAndSettle 永不返回。
+                    if (widget.active &&
+                        (_loading ||
+                            (_awaitingFirstFrame &&
+                                !(_player?.state.playing ?? false)) ||
+                            // 0.7.13：改为判断"是否出过画面"。此前看 `width <= 0`，
+                            // 而部分流始终不报宽高 → 正常播放时提示也一直挂着。
+                            (!_userPaused &&
+                                _ready &&
+                                _error == null &&
+                                !_hasVideoFrame)))
                       const IgnorePointer(
                         child: LoadingHint(message: '正在加载视频…', dark: true),
                       )
@@ -4716,12 +4727,15 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         // 兜底条件补上「已就绪但播放器没有任何画面」：
         // 只要本页已 `_ready`、无错误、且播放器**既没在播也没有可用帧**，
         // 就显示加载提示，绝不让用户面对一块没有任何文字的黑屏。
-        if (_loading ||
-            (_awaitingFirstFrame && !(state?.playing ?? false)) ||
-            // 注意：必须排除 `_userPaused`，否则用户暂停后会错误地显示加载提示。
-            // 0.7.13：改为判断"是否出过画面"，不再看 `width <= 0`
-            // （部分流始终不报宽高，会让提示在正常播放时一直挂着）。
-            (!_userPaused && _ready && _error == null && !_hasVideoFrame))
+        // 本页不在前台时不渲染：它在 IndexedStack 里保持存活，
+        // 渲染中的旋转动画会让测试的 pumpAndSettle 永不返回。
+        if (widget.active &&
+            (_loading ||
+                (_awaitingFirstFrame && !(state?.playing ?? false)) ||
+                // 注意：必须排除 `_userPaused`，否则用户暂停后会错误地显示加载提示。
+                // 0.7.13：改为判断"是否出过画面"，不再看 `width <= 0`
+                // （部分流始终不报宽高，会让提示在正常播放时一直挂着）。
+                (!_userPaused && _ready && _error == null && !_hasVideoFrame)))
           const IgnorePointer(
             child: LoadingHint(message: '正在加载视频…', dark: true),
           )

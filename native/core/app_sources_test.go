@@ -60,30 +60,38 @@ func awaitSourceTask(t *testing.T, engine *nativeEngine, source string) nativeSo
 
 func TestSourceUpdatesPreservePagesOtherSourcesAndMetadata(t *testing.T) {
 	engine := sourceFixtureEngine(t, func(request *http.Request) (*http.Response, error) {
-		if !strings.Contains(request.URL.Path, "/api/videos/category/") {
+		// 黄果剧场走 /videos?page=N，返回 HTML 卡片列表（不再走 /api/videos/category/）。
+		// 目录页与详情页都要放行：update 会先拉目录，再补详情。
+		if strings.Contains(request.URL.Path, "/series/") {
+			return sourceFixtureResponse(request, 200,
+				`<html><head><title>合成短剧</title></head><body>`+
+					`<div data-hls="https://media.test/synthetic.m3u8">完整资料</div></body></html>`), nil
+		}
+		if !strings.Contains(request.URL.Path, "/videos") {
 			return nil, errors.New("only catalog text is allowed")
 		}
 		id := "new"
 		if request.URL.Query().Get("page") == "3" {
 			id = "continued"
 		}
-		return sourceFixtureResponse(request, 200, fmt.Sprintf(`{"data":[{"id":%q,"title":"合成短剧","desc":"完整资料","totalEpisode":2}]}`, id)), nil
+		return sourceFixtureResponse(request, 200, fmt.Sprintf(
+			`<article class="video-card"><a href="/series/%s" title="合成短剧"><img src="/c.png"></a></article>`, id)), nil
 	})
-	engine.catalogs[sourceHuangguoAI] = []nativeDrama{{ID: "huangguoai:old", Source: sourceHuangguoAI, Title: "原有短剧", Description: "保留资料", Episodes: 2}}
-	engine.catalogStates[sourceHuangguoAI] = nativeCatalogState{Page: 2, HasMore: true}
-	engine.catalogs[sourceHongguo] = []nativeDrama{{ID: "hongguo:1", Source: sourceHongguo, Title: "其他站源"}}
-	if err := engine.updateSource(context.Background(), sourceHuangguoAI, "update"); err != nil {
+	engine.catalogs[sourceHuangguoVideo] = []nativeDrama{{ID: "huangguo-video:old", Source: sourceHuangguoVideo, Title: "原有短剧", Description: "保留资料", Episodes: 2}}
+	engine.catalogStates[sourceHuangguoVideo] = nativeCatalogState{Page: 2, HasMore: true}
+	engine.catalogs[sourceLanguo] = []nativeDrama{{ID: "languo:1", Source: sourceLanguo, Title: "其他站源"}}
+	if err := engine.updateSource(context.Background(), sourceHuangguoVideo, "update"); err != nil {
 		t.Fatal(err)
 	}
-	page := engine.nativeCached(sourceHuangguoAI)
+	page := engine.nativeCached(sourceHuangguoVideo)
 	if len(page.Items) != 3 || page.Page != 3 || page.HasMore {
 		t.Fatalf("lost refresh/tail state: %+v", page)
 	}
-	if len(engine.nativeCached(sourceHongguo).Items) != 1 {
+	if len(engine.nativeCached(sourceLanguo).Items) != 1 {
 		t.Fatal("updated another source")
 	}
-	engine.saveCatalogCache(sourceHuangguoAI, &nativeCatalogResult{Items: []nativeDrama{{ID: "huangguoai:old", Title: "新名称"}}, Page: 1, HasMore: true})
-	page = engine.nativeCached(sourceHuangguoAI)
+	engine.saveCatalogCache(sourceHuangguoVideo, &nativeCatalogResult{Items: []nativeDrama{{ID: "huangguo-video:old", Title: "新名称"}}, Page: 1, HasMore: true})
+	page = engine.nativeCached(sourceHuangguoVideo)
 	if page.Page != 3 || page.HasMore || len(page.Items) != 3 || page.Items[0].Description != "保留资料" {
 		t.Fatal("head refresh discarded cached metadata or pagination", page)
 	}

@@ -165,8 +165,8 @@ func parseHuangguoRanking(body string, board rankingBoard) (rankingPage, error) 
 					return rankingPage{}, failure
 				}
 				seen[id], previous = true, item.Position
-				drama := Drama{ID: providerDramaID(sourceHuangguoAI, id), Source: sourceHuangguoAI, SourceID: id, Title: item.Name, Name: item.Name}
-				for _, card := range parseHuangguoAIDramaCards(body, item.URL, "") {
+				drama := Drama{ID: providerDramaID(sourceHuangguoVideo, id), Source: sourceHuangguoVideo, SourceID: id, Title: item.Name, Name: item.Name}
+				for _, card := range []Drama{} {
 					if card.ID == drama.ID {
 						drama = card
 						break

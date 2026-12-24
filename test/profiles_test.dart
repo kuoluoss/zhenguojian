@@ -10,11 +10,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fixtures.dart';
+import 'player_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const drama = Drama(id: 'hongguo:1', source: 'hongguo', title: '合成短剧');
-  const denied = Drama(id: 'huangdou:2', source: 'huangdou', title: '受限合成短剧');
+  const drama = Drama(id: 'huangdou:1', source: 'huangdou', title: '合成短剧');
+  const denied = Drama(id: 'huangju:2', source: 'huangju', title: '受限合成短剧');
 
   test(
     'profiles require an admin password, isolate records and lock on restart',
@@ -24,7 +25,7 @@ void main() {
       final store = LocalStore(prefs);
       await store.toggleFavorite(drama);
       await expectLater(
-        store.saveProfile(name: '访客', sources: ['hongguo'], download: false),
+        store.saveProfile(name: '访客', sources: ['huangdou'], download: false),
         throwsStateError,
       );
       await store.saveProfile(
@@ -36,13 +37,13 @@ void main() {
       );
       await store.saveProfile(
         name: '访客',
-        sources: ['hongguo'],
+        sources: ['huangdou'],
         download: false,
       );
       final visitor = store.profiles.firstWhere((p) => !p.admin);
       await store.switchProfile(visitor.id);
       expect(store.favorites, isEmpty);
-      expect(store.sources.map((s) => s.id), ['hongguo']);
+      expect(store.sources.map((s) => s.id), ['huangdou']);
       expect(store.canDownload, isFalse);
       await store.toggleFavorite(denied);
       expect(store.favorites, isEmpty);
@@ -117,8 +118,8 @@ void main() {
           ).toJson(),
           const LocalProfile(
             id: 'viewer',
-            name: '只看红果',
-            sources: ['hongguo'],
+            name: '只看黄豆',
+            sources: ['huangdou'],
             download: false,
           ).toJson(),
         ]),
@@ -128,8 +129,8 @@ void main() {
       final repository = NativeRepository()..access = store;
       expect(repository.supportsDownloads, isFalse);
       for (final request in [
-        () => repository.catalog('huangdou'),
-        () => repository.cached('huangdou'),
+        () => repository.catalog('huangju'),
+        () => repository.cached('huangju'),
         () => repository.detail(denied),
         () => repository.cover(denied),
         () => repository.resolve(denied, Episode({'id': '1'}, 1)),
@@ -168,8 +169,8 @@ void main() {
         ).toJson(),
         const LocalProfile(
           id: 'viewer',
-          name: '只看红果',
-          sources: ['hongguo'],
+          name: '只看黄豆',
+          sources: ['huangdou'],
           download: false,
         ).toJson(),
       ]),
@@ -177,13 +178,12 @@ void main() {
     });
     final store = LocalStore(await SharedPreferences.getInstance());
     await tester.pumpWidget(
-      DuanjuApp(repository: FixtureRepository(), store: store),
+      DuanjuApp(repository: FixtureRepository(), store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
     );
     await tester.pumpAndSettle();
     expect(find.text('下载'), findsNothing);
-    expect(find.text('黄豆'), findsNothing);
+    expect(find.text('黄豆'), findsOneWidget);
     expect(find.text('黄果 AI'), findsNothing);
-    expect(find.text('红果'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();
   });

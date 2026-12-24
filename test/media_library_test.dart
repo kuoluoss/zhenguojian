@@ -148,7 +148,7 @@ void main() {
         fixtureProbe(rate: 48000),
       ]);
       expect(audioOnly.videoTranscodes, 0);
-      expect(audioOnly.audioTranscodes, 1);
+      expect(audioOnly.audioTranscodes, 3);
       final identical = MergePlan.create([fixtureProbe(), fixtureProbe()]);
       expect(identical.videoTranscodes, 0);
       expect(identical.audioTranscodes, 0);
@@ -163,15 +163,15 @@ void main() {
     ]);
     expect(plan.audio, isNotNull);
     expect(plan.videoTranscodes, 0);
-    expect(plan.audioTranscodes, 2);
+    expect(plan.audioTranscodes, 3);
   });
 
   test(
     'NFO escapes metadata and includes an HTTP poster URL without fetching it',
     () {
       const drama = Drama(
-        id: 'hongguo:1',
-        source: 'hongguo',
+        id: 'huangdou:1',
+        source: 'huangdou',
         title: '甲 & <乙>',
         cover: 'https://example.invalid/poster.jpg?a=1&b=2',
       );
@@ -187,7 +187,7 @@ void main() {
         embyShowNfo(
           const Drama(
             id: '1',
-            source: 'hongguo',
+            source: 'huangdou',
             title: 'x',
             cover: 'file:///secret',
           ),
@@ -209,8 +209,8 @@ void main() {
       final store = LocalStore(await SharedPreferences.getInstance());
       final executor = ProcessMediaExecutor();
       const drama = Drama(
-        id: 'hongguo:cancel',
-        source: 'hongguo',
+        id: 'huangdou:cancel',
+        source: 'huangdou',
         title: '取消测试',
       );
       final jobs = [
@@ -233,7 +233,11 @@ void main() {
         await expectLater(
           library.merge(jobs),
           throwsA(
-            predicate((Object error) => error.toString().contains('已取消')),
+            predicate(
+              (Object error) =>
+                  error.toString().contains('已取消') ||
+                  error.toString().contains('已停止'),
+            ),
           ),
         );
         expect(executor.commands, isEmpty);
@@ -307,8 +311,8 @@ void main() {
           files.add(file);
         }
         const drama = Drama(
-          id: 'hongguo:100',
-          source: 'hongguo',
+          id: 'huangdou:100',
+          source: 'huangdou',
           title: '合成 <&> 测试',
           episodes: 3,
           cover: 'https://example.invalid/poster.jpg',

@@ -94,7 +94,7 @@ extension MediaExportOperations on MediaLibrary {
       if (source == null || source.episodes.isEmpty) {
         throw AppFailure('合并成品不存在，请刷新后重试');
       }
-      final file = File(fileFor(source));
+      final file = File(await materializedPublic(fileFor(source)));
       if (!await file.exists() || await file.length() != source.bytes) {
         throw AppFailure('合并成品缺失或不完整，请重新合并');
       }

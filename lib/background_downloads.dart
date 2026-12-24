@@ -89,11 +89,17 @@ class DownloadTaskHandler extends TaskHandler {
     if (_polling) return;
     _polling = true;
     try {
-      if (library != null) unawaited(library!.maybeExport());
+      final worker = library;
+      if (worker != null && !worker.publishing && !worker.busy) {
+        unawaited(worker.pumpFinished());
+      }
       final jobs = await repository.downloads();
       final active = jobs.where((job) => job.active).toList();
+      final pending = jobs
+          .where((job) => job.completed && job.publicPath.isEmpty)
+          .length;
       final work = await repository.workLease('', '');
-      if (active.isEmpty && work == 0) {
+      if (active.isEmpty && work == 0 && pending == 0) {
         _idle++;
         if (_idle >= 5) {
           await FlutterForegroundTask.stopService();

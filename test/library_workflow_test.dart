@@ -36,20 +36,20 @@ void main() {
         onCatalogChanged: changed.add,
       );
       addTearDown(updater.dispose);
-      final sources = [SourceSite.byId('hongguo')];
+      final sources = [SourceSite.byId('huangdou')];
       final pending = updater.update(sources);
       await updater.update(sources);
-      expect(repository.starts, ['hongguo:update']);
-      expect(updater.busy('hongguo'), isTrue);
-      repository.pendingStart!.complete(repository.running('hongguo'));
+      expect(repository.starts, ['huangdou:update']);
+      expect(updater.busy('huangdou'), isTrue);
+      repository.pendingStart!.complete(repository.running('huangdou'));
       await pending;
       await updater.update(sources);
       expect(repository.starts, hasLength(1));
-      repository.statuses['hongguo'] = repository.finished('hongguo');
+      repository.statuses['huangdou'] = repository.finished('huangdou');
       await updater.refresh();
       await updater.refresh();
-      expect(changed, ['hongguo']);
-      expect(updater.busy('hongguo'), isFalse);
+      expect(changed, ['huangdou']);
+      expect(updater.busy('huangdou'), isFalse);
       expect(repository.requests, isEmpty);
     },
   );
@@ -62,10 +62,10 @@ void main() {
     addTearDown(updater.dispose);
     final pending = updater.update(store.sources);
     await updater.stop(store.sources);
-    repository.pendingStart!.complete(repository.running('hongguo'));
+    repository.pendingStart!.complete(repository.running('huangdou'));
     await pending;
-    expect(repository.starts, ['hongguo:update']);
-    expect(repository.stops, ['hongguo']);
+    expect(repository.starts, ['huangdou:update']);
+    expect(repository.stops, ['huangdou']);
     expect(store.sources.any((source) => updater.busy(source.id)), isFalse);
   });
 
@@ -74,7 +74,7 @@ void main() {
     () async {
       final store = await create();
       final repository = LibraryFeatureRepository()
-        ..startFailures.add('hongguo');
+        ..startFailures.add('huangdou');
       final updater = LibraryUpdater(repository, store);
       addTearDown(updater.dispose);
       await updater.update(SourceSite.knownValues);
@@ -82,9 +82,9 @@ void main() {
         repository.starts,
         store.sources.map((source) => '${source.id}:update').toList(),
       );
-      expect(updater.error('hongguo'), contains('合成站源启动失败'));
+      expect(updater.error('huangdou'), contains('合成站源启动失败'));
       for (final source in store.sources.where(
-        (source) => source.id != 'hongguo',
+        (source) => source.id != 'huangdou',
       )) {
         expect(updater.busy(source.id), isTrue);
       }
@@ -106,10 +106,10 @@ void main() {
       addTearDown(updater.dispose);
       final pending = updater.update(store.sources);
       await store.switchProfile('default');
-      repository.pendingStart!.complete(repository.finished('hongguo'));
+      repository.pendingStart!.complete(repository.finished('huangdou'));
       await pending;
       expect(changed, isEmpty);
-      expect(updater.status('hongguo'), isNull);
+      expect(updater.status('huangdou'), isNull);
       expect(repository.starts, hasLength(1));
     },
   );
@@ -119,8 +119,8 @@ void main() {
     () async {
       final repository = LibraryFeatureRepository();
       final browser = CatalogBrowser(repository);
-      final group = SourceGroup('hongguo', '红果', [SourceSite.byId('hongguo')]);
-      repository.cachedPages['hongguo'] = CatalogPage(
+      final group = SourceGroup('huangdou', '黄豆', [SourceSite.byId('huangdou')]);
+      repository.cachedPages['huangdou'] = CatalogPage(
         [first],
         page: 7,
         hasMore: true,

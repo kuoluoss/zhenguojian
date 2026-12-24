@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 import 'background_downloads.dart';
 import 'local_store.dart';
+import 'media_library.dart';
 import 'app_build.dart';
 import 'source_status.dart';
 import 'ranking_models.dart';
@@ -142,6 +143,12 @@ abstract class AppRepository {
   bool get supportsSourceManagement => false;
   Future<SourceStatus> sourceStatus(String source) async =>
       SourceStatus.fromJson({'source': source});
+  /// 是否存在需要修复的占位剧名（如「蓝果短剧 + 编号」）。
+  ///
+  /// 只用于启动时的自愈判断：老版本解析失败写入的占位标题需要触发一次
+  /// 更新任务才能被重新解析。默认返回 false（当前环境不支持站源管理）。
+  Future<bool> hasPlaceholderTitles() async => false;
+
   /// 下发红果上游参数（远程配置）。核心会校验并持久化。
   Future<void> applyUpstreamConfig(String text);
 
@@ -158,6 +165,19 @@ abstract class AppRepository {
       (await storage())['directory'] as String? ?? '';
   Future<void> moveDownloads(String directory) async =>
       throw AppFailure('当前环境不支持迁移');
+  Future<Map<String, dynamic>> migrationInfo() async => const {};
+  Future<void> finishDownload(
+    String id, {
+    required String uri,
+    required String path,
+    required int bytes,
+    String mime = '',
+    String folder = '',
+    String name = '',
+  }) async => throw AppFailure('当前环境不支持公共下载目录');
+  Future<void> requeueFinished(String id) async =>
+      throw AppFailure('当前环境不支持公共下载目录');
+  Future<void> completeMigration({required int reclaimedBytes, required int migratedCount}) async {}
   Future<int> workLease(String id, String command) async => 0;
   bool get supportsDownloads => false;
   Future<List<DownloadJob>> downloads() async => [];
@@ -192,6 +212,8 @@ abstract class AppRepository {
   }) => enqueueDownloads(detail, episodes, quality: quality);
   Future<PlaybackPlan?> localPlayback(Drama drama, Episode episode) async =>
       null;
+  Future<PlaybackPlan?> rawLocalPlayback(Drama drama, Episode episode) =>
+      localPlayback(drama, episode);
   Future<PlaybackPlan> resolveOnline(
     Drama drama,
     Episode episode, {
@@ -445,6 +467,17 @@ class NativeRepository extends AppRepository {
       );
 
   @override
+  Future<bool> hasPlaceholderTitles() async {
+    try {
+      final result = await _call({'action': 'placeholderTitles'});
+      return result['needsRepair'] == true;
+    } catch (_) {
+      // 检测失败不阻塞启动，交给默认延迟策略。
+      return false;
+    }
+  }
+
+  @override
   Future<SourceStatus> startSourceJob(
     String source,
     String operation, {
@@ -534,6 +567,51 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<Map<String, dynamic>> migrationInfo() async {
+    _downloadPermission();
+    return _call({'action': 'migrationInfo'});
+  }
+
+  @override
+  Future<void> finishDownload(
+    String id, {
+    required String uri,
+    required String path,
+    required int bytes,
+    String mime = '',
+    String folder = '',
+    String name = '',
+  }) async {
+    _downloadPermission();
+    await _call({
+      'action': 'finishDownload',
+      'jobId': id,
+      'finishedUri': uri,
+      'finishedPath': path,
+      'finishedBytes': bytes,
+      'finishedMime': mime,
+      'finishedFolder': folder,
+      'finishedName': name,
+    });
+  }
+
+  @override
+  Future<void> requeueFinished(String id) async {
+    _downloadPermission();
+    await _call({'action': 'requeueFinished', 'jobId': id});
+  }
+
+  @override
+  Future<void> completeMigration({required int reclaimedBytes, required int migratedCount}) async {
+    _downloadPermission();
+    await _call({
+      'action': 'completeMigration',
+      'reclaimedBytes': reclaimedBytes,
+      'migratedCount': migratedCount,
+    });
+  }
+
+  @override
   Future<int> workLease(String id, String command) async => intValue(
     (await _call({
       'action': 'workLease',
@@ -606,6 +684,9 @@ class NativeRepository extends AppRepository {
             'storage',
             'downloadDirectory',
             'moveDownloads',
+            'migrationInfo',
+            'finishDownload',
+            'requeueFinished',
             'workLease',
           }.contains(action)) {
         _downloadPermission();
@@ -762,12 +843,13 @@ class NativeRepository extends AppRepository {
     final now = DateTime.now();
     final cachedEntry = _detailCache[cacheKey];
     if (cachedEntry != null &&
-        now.difference(cachedEntry.storedAt) < _detailCacheTtl) {
+        now.difference(cachedEntry.storedAt) < _detailCacheTtl &&
+        _detailCacheUsable(cachedEntry.detail)) {
       return cachedEntry.detail;
     }
     // 内存未命中 → 尝试磁盘缓存（仅首次调用时加载索引）。
     final diskEntry = await _readDetailFromDisk(cacheKey);
-    if (diskEntry != null) {
+    if (diskEntry != null && _detailCacheUsable(diskEntry.detail)) {
       _detailCache[cacheKey] = diskEntry;
       if (now.difference(diskEntry.storedAt) < _detailDiskTtl) {
         return diskEntry.detail;
@@ -780,9 +862,23 @@ class NativeRepository extends AppRepository {
       return detail;
     } catch (error) {
       // 网络失败时，磁盘里哪怕过期也比直接报错强（静默降级）。
-      if (diskEntry != null) return diskEntry.detail;
+      if (diskEntry != null && _detailCacheUsable(diskEntry.detail)) {
+        return diskEntry.detail;
+      }
       rethrow;
     }
+  }
+
+  /// 旧版红果网页分集（`hongguo-cenc://v1_…`）无法通过 App 接口取流，命中时跳过缓存重新抓取。
+  bool _detailCacheUsable(DramaDetail detail) {
+    if (detail.drama.source != 'hongguo') return true;
+    for (final episode in detail.episodes) {
+      final videoUrl = episode.raw['videoUrl'];
+      if (videoUrl is String && videoUrl.startsWith('hongguo-cenc://v1_')) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// 写入内存缓存 + 落盘。落盘失败不影响功能。
@@ -1023,6 +1119,14 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<PlaybackPlan?> localPlayback(Drama drama, Episode episode) async {
+    if (Platform.isAndroid && MediaLibrary.current != null) {
+      return MediaLibrary.current!.localPlaybackPlan(drama, episode);
+    }
+    return rawLocalPlayback(drama, episode);
+  }
+
+  @override
+  Future<PlaybackPlan?> rawLocalPlayback(Drama drama, Episode episode) async {
     final result = await _call({
       'action': 'localPlayback',
       'drama': drama.toJson(),

@@ -38,6 +38,13 @@ type nativeDownloadJob struct {
 	Error         string      `json:"error,omitempty"`
 	Created       int64       `json:"created"`
 	Revision      int64       `json:"revision,omitempty"`
+	Entry         string      `json:"entry,omitempty"`
+	PublicURI     string      `json:"publicUri,omitempty"`
+	PublicPath    string      `json:"publicPath,omitempty"`
+	PublicBytes   int64       `json:"publicBytes,omitempty"`
+	PublicMime    string      `json:"publicMime,omitempty"`
+	PublicFolder  string      `json:"publicFolder,omitempty"`
+	PublicFile    string      `json:"publicFile,omitempty"`
 }
 
 type nativeDownloadRecord struct {
@@ -142,6 +149,9 @@ func (manager *nativeDownloads) load() error {
 	}
 	for _, record := range records {
 		record.Drama = migrateNativeDrama(record.Drama)
+		if record.State == "completed" && record.Entry == "" && record.File != "" {
+			record.Entry = record.File
+		}
 		if !nativeDownloadAvailable(record.nativeDownloadJob) {
 			manager.jobs[record.ID] = record
 			continue
@@ -286,7 +296,20 @@ func (manager *nativeDownloads) enqueueContext(ctx context.Context, input native
 				}
 				existing.Drama = mergeNativeDrama(existing.Drama, input.Drama)
 			}
-			if input.Force && (existing.State == "failed" || existing.State == "completed" && !manager.localFilesValid(*existing)) {
+			if input.Force && (existing.State == "failed" || existing.State == "completed" && existing.PublicPath == "" && !manager.localFilesValid(*existing)) {
+				if existing.PublicPath != "" {
+					if existing.Archived && tasks >= 5000 {
+						rollback()
+						return 0, errors.New("下载任务已满，请先清理已完成任务")
+					}
+					repaired++
+					existing.Chapter, existing.Quality = entry.Chapter, input.Quality
+					existing.State, existing.Error, existing.Archived = "queued", "", false
+					existing.File, existing.Key, existing.Entry = "", "", ""
+					existing.PublicURI, existing.PublicPath, existing.PublicMime = "", "", ""
+					existing.PublicBytes = 0
+					continue
+				}
 				if existing.Archived {
 					if tasks >= 5000 {
 						rollback()
@@ -374,6 +397,9 @@ func (manager *nativeDownloads) controlExpected(id, action, version string) erro
 			return errNativeBuildSource
 		}
 		remember(job)
+		if action == "pause" && job.PublicPath != "" {
+			return errors.New("成品已保存到公共下载目录，无需暂停")
+		}
 		switch action {
 		case "archive", "restore":
 			if job.State != "completed" {
@@ -412,7 +438,8 @@ func (manager *nativeDownloads) controlExpected(id, action, version string) erro
 	}
 	if action == "remove" && manager.active[id] == nil {
 		job := manager.jobs[id]
-		if err := os.RemoveAll(manager.jobDirectory(job.nativeDownloadJob)); err != nil {
+		directory := manager.jobDirectory(job.nativeDownloadJob)
+		if err := os.RemoveAll(directory); err != nil {
 			job.Error = "文件正在使用或无法删除，请退出播放后重试"
 			_ = manager.saveLocked()
 			return errors.New(job.Error)
@@ -498,6 +525,10 @@ func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) 
 	case err == nil:
 		record.State, record.Progress = "completed", 1
 		record.File, record.Key, record.ActualQuality = result.file, result.key, result.quality
+		record.Entry = result.file
+		record.PublicURI, record.PublicPath, record.PublicMime = "", "", ""
+		record.PublicFolder, record.PublicFile = "", ""
+		record.PublicBytes = 0
 		record.Revision++
 		record.Error = ""
 	case record.State == "downloading":
@@ -554,6 +585,16 @@ func (manager *nativeDownloads) localPlan(drama string, index int) (nativePlan, 
 			return nativePlan{}, true, errNativeLocalFile
 		}
 		return nativePlan{}, false, nil
+	}
+	if record.PublicPath != "" {
+		address := record.PublicURI
+		if address == "" {
+			address = record.PublicPath
+		}
+		return nativePlan{URL: address, Local: true, Quality: record.ActualQuality,
+			Qualities: []int{}, Headers: map[string]string{}, RouteCount: 1,
+			JobID: record.ID, PublicPath: record.PublicPath, PublicBytes: record.PublicBytes,
+			PublicFolder: record.PublicFolder, PublicFile: record.PublicFile, PublicURI: address}, true, nil
 	}
 	path := filepath.Join(manager.jobDirectory(record.nativeDownloadJob), record.File)
 	if !manager.localFilesValid(*record) {

@@ -9,8 +9,8 @@ class FixtureRepository extends AppRepository {
   final forced = <bool>[];
   final cachedPages = <String, CatalogPage>{};
   static const free = Drama(
-    id: 'hongguo:100',
-    source: 'hongguo',
+    id: 'huangdou:100',
+    source: 'huangdou',
     title: '测试短剧',
     episodes: 2,
     category: '合成数据',
@@ -23,9 +23,9 @@ class FixtureRepository extends AppRepository {
     vip: true,
   );
   @override
-  Future<void> applyUpstreamConfig(String text) async {}
-  @override
   Future<void> initialize() async {}
+  @override
+  Future<void> applyUpstreamConfig(String text) async {}
   @override
   Future<CatalogPage> cached(String source, {String category = ''}) async =>
       cachedPages[source] ?? CatalogPage([]);

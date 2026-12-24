@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
-parser = argparse.ArgumentParser(description='从统一图形生成红果鉴 / 真果鉴平台资源；需要 Pillow。')
+parser = argparse.ArgumentParser(description='从统一图形生成真果鉴 / 蓝果鉴平台资源；需要 Pillow。')
 parser.add_argument('--output', type=Path, default=root)
 parser.add_argument('--font', type=Path, default=Path('/System/Library/Fonts/PingFang.ttc'))
 options = parser.parse_args()
@@ -28,7 +28,7 @@ for entry in contents['images']:
              'ios/Runner/Assets.xcassets/AppIcon.appiconset/' + entry['filename'])
 save(icon.resize((256, 256), Image.Resampling.LANCZOS), 'windows/runner/resources/app_icon.ico')
 font = ImageFont.truetype(str(options.font), 76)
-for name, resource in [('红果鉴', 'tv_banner'), ('真果鉴', 'tv_banner_all_sources')]:
+for name, resource in [('真果鉴', 'tv_banner_all_sources'), ('蓝果鉴', 'tv_banner_languo')]:
     banner = Image.new('RGB', (640, 360), '#101114')
     banner.paste(icon.resize((180, 180), Image.Resampling.LANCZOS), (44, 90))
     draw = ImageDraw.Draw(banner)

@@ -170,8 +170,14 @@ func (d *Downloader) fetchHuangjuCatalogPage(ctx context.Context, page int, cate
 	}
 	if row["page"] != nil {
 		actualPage, valid := huangjuInteger(row["page"], 1000000)
-		if !valid || actualPage != page {
-			return nil, false, errors.New("黄剧返回的页码与请求不符")
+		if !valid {
+			return nil, false, errors.New("黄剧分页数据格式无效")
+		}
+		if actualPage != page {
+			// 站点最多只返回前 100 页（实测 total=4920 但 page=101 会回落成 page=100 并重复第 100 页内容）。
+			// 这种情况按「已到可翻页上限」处理：返回空页且 hasMore=false，
+			// 不再抛错——否则每次更新都会在末尾报「返回的页码与请求不符」，用户看到红色失败。
+			return nil, false, nil
 		}
 	}
 	if len(rows) > pageSize {

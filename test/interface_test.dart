@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'interface_fixtures.dart';
+import 'player_fixtures.dart';
 
 void main() {
   Future<LocalStore> localStore() async {
@@ -33,10 +34,10 @@ void main() {
   testWidgets(
     'refresh rotates during a request and stops after success or failure',
     (tester) async {
-      viewport(tester, const Size(390, 844));
+      viewport(tester, const Size(420, 844));
       final repository = InterfaceRepository();
       await tester.pumpWidget(
-        DuanjuApp(repository: repository, store: await localStore()),
+        DuanjuApp(repository: repository, store: await localStore(), initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
       );
       await tester.pumpAndSettle();
       final refresh = find.byKey(const ValueKey('catalog-refresh'));
@@ -72,7 +73,7 @@ void main() {
         if (fails) {
           pending.completeError(AppFailure('合成更新失败'));
         } else {
-          pending.complete(CatalogPage(repository.dramas('hongguo')));
+          pending.complete(CatalogPage(repository.dramas('huangdou')));
         }
         await tester.pumpAndSettle();
         expect(tester.widget<RotationTransition>(rotation).turns.value, 0);
@@ -90,13 +91,24 @@ void main() {
     viewport(tester, const Size(390, 844));
     final repository = InterfaceRepository();
     final store = await localStore();
-    await tester.pumpWidget(DuanjuApp(repository: repository, store: store));
+    await tester.pumpWidget(DuanjuApp(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
     await tester.pumpAndSettle();
     Future<void> select(String name) async {
       if (SourceGroup.fromSources(SourceSite.values).length <= 1) return;
       await tester.tap(find.byKey(const ValueKey('source-switch')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(name).last);
+      final target = SourceGroup.fromSources(
+        SourceSite.values,
+      ).firstWhere((group) => group.name == name);
+      for (final group in SourceGroup.fromSources(SourceSite.values)) {
+        final tile = find.byKey(ValueKey('source-sheet-${group.id}'));
+        final checkbox = tester.widget<CheckboxListTile>(tile);
+        if ((group.id == target.id) != (checkbox.value == true)) {
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.byKey(const ValueKey('source-sheet-confirm')));
       await tester.pumpAndSettle();
     }
 
@@ -124,16 +136,16 @@ void main() {
     await tester.tap(find.byTooltip('VIP：显示'));
     await tester.pumpAndSettle();
     expect(store.hideVip, isTrue);
-    await select('红果');
-    expect(find.text('会员合成剧'), findsOneWidget);
-    expect(find.textContaining('VIP：'), findsNothing);
+    await select('黄豆');
+    expect(find.text('会员合成剧'), findsNothing);
+    expect(find.byTooltip('VIP：隐藏'), findsOneWidget);
   });
 
   for (final layout in [
     (const Size(390, 844), 1.0, false),
     (const Size(320, 844), 2.0, false),
     (const Size(1280, 800), 1.0, false),
-    (const Size(960, 540), 1.0, true),
+    (const Size(960, 540), 1.0, false),
   ]) {
     testWidgets('posters align across catalog and saved pages at $layout', (
       tester,
@@ -141,7 +153,8 @@ void main() {
       viewport(tester, layout.$1, layout.$2);
       final repository = InterfaceRepository();
       final store = await localStore();
-      for (final drama in repository.dramas('hongguo')) {
+      await store.setHideVip(false);
+      for (final drama in repository.dramas('huangdou')) {
         await store.toggleFavorite(drama);
         await store.saveWatch(
           WatchEntry(
@@ -154,7 +167,7 @@ void main() {
         );
       }
       await tester.pumpWidget(
-        DuanjuApp(repository: repository, store: store, television: layout.$3),
+        DuanjuApp(repository: repository, store: store, television: layout.$3, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
       );
       await tester.pumpAndSettle();
       Size? catalogSize;
@@ -214,28 +227,29 @@ void main() {
         );
         await tester.pumpAndSettle();
         final menu = find.byKey(const ValueKey('download-queue-actions'));
-        final filters = find.byKey(const ValueKey('download-filters'));
+        final filters = find.byTooltip('筛选下载合集');
         final local = find.byKey(const ValueKey('download-local-media'));
+        final search = find.byType(TextField);
         expect(
           tester.getCenter(menu).dy,
-          closeTo(tester.getCenter(find.text('下载任务')).dy, .01),
+          closeTo(tester.getCenter(find.text('下载合集')).dy, .01),
         );
         expect(tester.getRect(menu).left, greaterThan(layout.$1.width / 2));
         expect(
           tester.getRect(menu).bottom,
-          lessThan(tester.getRect(filters).top),
+          lessThan(tester.getRect(search).top),
         );
         expect(
           tester.getRect(local).bottom,
-          lessThanOrEqualTo(tester.getRect(filters).top),
+          lessThanOrEqualTo(tester.getRect(search).top),
         );
-        final completed = find.byKey(
-          const ValueKey('download-filter-completed'),
-        );
-        final all = find.byKey(const ValueKey('download-filter-all'));
-        expect(tester.getRect(completed).top, tester.getRect(all).top);
-        await tester.ensureVisible(completed);
-        await tester.tap(completed);
+        await tester.tap(filters);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('已下载'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('应用'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('短标题'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('download-task-task-0')),
@@ -249,13 +263,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('全部暂停'));
         await tester.pumpAndSettle();
-        expect(repository.commands, ['pauseAll:']);
+        expect(repository.commands, ['pause:task-0']);
         expect(repository.jobs.where((job) => job.active), isEmpty);
         await tester.tap(menu);
         await tester.pumpAndSettle();
         await tester.tap(find.text('全部继续'));
         await tester.pumpAndSettle();
-        expect(repository.commands.last, 'resumeAll:');
+        expect(repository.commands.last, 'resume:task-1');
         expect(repository.jobs.where((job) => job.active).length, 2);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

@@ -18,9 +18,9 @@ import 'local_store.dart';
 import 'profiles_screen.dart';
 import 'media_library.dart';
 import 'package_smoke.dart';
-import 'upstream_config.dart';
 import 'lan_controller.dart';
 import 'vertical_feed_screen.dart';
+import 'upstream_config.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -104,11 +104,14 @@ class _AppBootstrapState extends State<AppBootstrap>
       final preferences = await SharedPreferences.getInstance();
       device = await AppDevice.detect();
       await repository.initialize();
+      // 0.7.18：拉一次红果上游参数的远程配置（失败静默；改参数不用发版）。
+      unawaited(refreshUpstreamConfig(repository));
       if (mounted) {
         setState(() {
           store = LocalStore(preferences);
           repository.access = store;
           MediaLibrary.attach(repository, store!);
+          MediaLibrary.current?.startFinishedPump();
           LanController.current?.dispose();
           final link = LanController(
             repository,
@@ -164,8 +167,7 @@ class _AppBootstrapState extends State<AppBootstrap>
             );
           };
         });
-        // 0.7.18：拉一次红果上游参数的远程配置（失败静默；改参数不用发版）。
-        unawaited(refreshUpstreamConfig(repository));
+
         // 界面就绪后检查更新（仅 Android；失败静默跳过，不阻塞启动）。
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final target = navigator.currentContext;
@@ -191,6 +193,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     onRetry: _initialize,
     television: device.television,
     version: device.version,
+    buildNumber: device.buildNumber,
     navigatorKey: navigator,
     feedReady: _feedReady,
   );
@@ -205,9 +208,12 @@ class DuanjuApp extends StatelessWidget {
     this.onRetry,
     this.television = false,
     this.version = appVersion,
+    this.buildNumber = 0,
     this.navigatorKey,
     this.feedPlayerFactory,
+    this.feedVideoBuilder,
     this.feedReady,
+    this.initialTab,
   });
   final AppRepository repository;
   final LocalStore? store;
@@ -215,10 +221,17 @@ class DuanjuApp extends StatelessWidget {
   final VoidCallback? onRetry;
   final bool television;
   final String version;
+  final int buildNumber;
   final GlobalKey<NavigatorState>? navigatorKey;
+
+  /// 初始标签下标。为空时默认打开「首页」（竖滑视频流）。
+  final int? initialTab;
 
   /// 测试用：注入首页假播放器。
   final Player Function()? feedPlayerFactory;
+
+  /// 测试用：替换首页视频渲染层（非空时不再创建 `VideoController`）。
+  final Widget Function(Widget controls)? feedVideoBuilder;
 
   /// 首页是否已就绪（控制开屏页）。为空时不开开屏页（如测试）。
   final ValueNotifier<bool>? feedReady;
@@ -250,6 +263,7 @@ class DuanjuApp extends StatelessWidget {
           child: AppLayout(
             television: tv,
             version: version,
+            buildNumber: buildNumber,
             child: Theme(
               data: tv ? televisionTheme(theme) : theme,
               child: Shortcuts(
@@ -281,7 +295,9 @@ class DuanjuApp extends StatelessWidget {
                     ),
                     repository: repository,
                     store: store!,
+                    initialTab: initialTab,
                     feedPlayerFactory: feedPlayerFactory,
+                    feedVideoBuilder: feedVideoBuilder,
                     onFeedReady: feedReady == null
                         ? null
                         : () => feedReady!.value = true,

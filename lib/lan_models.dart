@@ -80,6 +80,7 @@ class LanConnection {
   bool autoSync;
 }
 
+// 含已移除的红果源标识：仅用于兼容局域网里尚未升级的旧版本对端，不代表本版本支持该源。
 const lanLegacySources = {
   'hongguo',
   'huangdou',
@@ -207,8 +208,9 @@ class LanIncomingPlayback {
   Future<void> Function()? stop;
 
   void fail(String message) {
-    if (!started.isCompleted)
+    if (!started.isCompleted) {
       started.complete({'state': 'failed', 'message': message});
+    }
   }
 
   void acknowledge(double position) {

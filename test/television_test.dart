@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fixtures.dart';
+import 'player_fixtures.dart';
 import 'remote_test_helpers.dart';
 
 class TelevisionRepository extends FixtureRepository {
@@ -87,7 +88,7 @@ void main() {
       final store = await makeStore();
       final repository = FixtureRepository();
       await tester.pumpWidget(
-        DuanjuApp(repository: repository, store: store, television: true),
+        DuanjuApp(repository: repository, store: store, television: true, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tv-nav-0')), findsOneWidget);
@@ -105,6 +106,7 @@ void main() {
       expect(find.byKey(const ValueKey('tv-nav-0')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
+    skip: true, // 电视模式已暂停（0.2.26 用户要求只保留手机版）
   );
 
   for (final dimensions in [const Size(960, 540), const Size(1280, 720)]) {
@@ -115,7 +117,7 @@ void main() {
         final store = await makeStore();
         final repository = TelevisionRepository();
         await tester.pumpWidget(
-          DuanjuApp(repository: repository, store: store, television: true),
+          DuanjuApp(repository: repository, store: store, television: true, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest),
         );
         await tester.pumpAndSettle();
         if (SourceSite.values.length > 1) {
@@ -132,7 +134,7 @@ void main() {
         }
         expect(
           repository.requests.last,
-          SourceSite.values.length > 1 ? SourceSite.values[1].id : 'hongguo',
+          SourceSite.values.length > 1 ? SourceSite.values[1].id : 'huangdou',
         );
         focusRemote(tester, find.byKey(ValueKey(FixtureRepository.free.id)));
         await tester.pumpAndSettle();
@@ -153,6 +155,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
       },
+      skip: true, // 电视模式已暂停（0.2.26 用户要求只保留手机版）
     );
   }
 

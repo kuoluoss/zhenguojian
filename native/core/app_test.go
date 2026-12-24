@@ -12,9 +12,9 @@ import (
 
 func TestNativeMetadataPreservesIdentityAndCover(t *testing.T) {
 	value := true
-	drama := nativeNormalize(Drama{ID: "hongguo:7399988776655443322", Title: "合成测试剧",
+	drama := nativeNormalize(Drama{ID: "languo:7399988776655443322", Title: "合成测试剧",
 		Cover: map[string]any{"url": "https://example.test/poster.webp"}, TotalEpisode: json.Number("24"), VIP: &value})
-	if drama.ID != "hongguo:7399988776655443322" || drama.SourceID != "7399988776655443322" ||
+	if drama.ID != "languo:7399988776655443322" || drama.SourceID != "7399988776655443322" ||
 		drama.Cover != "https://example.test/poster.webp" || drama.Episodes != 24 || drama.VIP == nil || !*drama.VIP {
 		t.Fatalf("metadata lost: %+v", drama)
 	}
@@ -140,33 +140,5 @@ func TestNativeHLSReadsNestedPlaylistKeyAndRanges(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusGone {
 		t.Fatal("released stream remained accessible")
-	}
-}
-
-func TestHongguoDetailAndPlayableQuality(t *testing.T) {
-	detail := map[string]any{"series_id": "700001", "series_title": "合成测试", "episode_cnt": 2,
-		"video_list": []any{
-			map[string]any{"vid": "800002", "vid_index": 2, "series_id": "700001"},
-			map[string]any{"vid": "800001", "vid_index": 1, "series_id": "700001"},
-		}}
-	result := map[string]any{"data": map[string]any{"video_data": detail}}
-	entry, err := parseHongguoAppDetail(result, "700001")
-	if err != nil || len(entry.Chapters) != 2 || entry.Chapters[0].VideoURL != "hongguo-cenc://800001" {
-		t.Fatalf("wrong episode ordering: %v", err)
-	}
-	if _, err := parseHongguoAppDetail(result, "700002"); err == nil {
-		t.Fatal("wrong drama accepted")
-	}
-	detail["episode_cnt"] = 3
-	if _, err := parseHongguoAppDetail(result, "700001"); err == nil {
-		t.Fatal("incomplete details accepted")
-	}
-	media, err := selectHongguoAppMedia(map[string]any{"video_list": []any{
-		map[string]any{"main_url": "https://media.example.test/new.mp4", "video_meta": map[string]any{"codec_type": "bytevc2", "definition": "2160p"}},
-		map[string]any{"main_url": "https://media.example.test/low.mp4", "video_meta": map[string]any{"codec_type": "h264", "definition": "720p"}},
-		map[string]any{"main_url": "https://media.example.test/high.mp4", "video_meta": map[string]any{"codec_type": "hevc", "definition": "1080p"}},
-	}})
-	if err != nil || media.Quality != 1080 || !strings.HasSuffix(media.URL, "high.mp4") {
-		t.Fatalf("wrong playable quality: %v", err)
 	}
 }

@@ -10,7 +10,7 @@ class InterfaceRepository extends FixtureRepository {
   List<DownloadJob> jobs = [];
 
   InterfaceRepository() {
-    final drama = dramas('hongguo').first;
+    final drama = dramas('huangdou').first;
     jobs = [
       for (final entry in ['downloading', 'paused', 'completed'].indexed)
         DownloadJob(

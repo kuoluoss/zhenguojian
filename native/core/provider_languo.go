@@ -27,14 +27,30 @@ import (
 // 注意：`auth_key` 有时效（实测约 1~2 小时），播放地址必须即时解析、不可长缓存。
 
 const (
-	sourceLanguo    = "languo"
-	languoBaseURL   = "https://languo.ai"
-	languoChannel   = "蓝果短剧"
+	sourceLanguo = "languo"
+	// 站点已从 languo.ai 迁到 languodrama.com：旧域名返回 301 跨域跳转，
+	// 而主 client 的 CheckRedirect 明确禁止跨主机跳转（防 SSRF），
+	// 继续用旧域名会稳定报「蓝果站点访问失败：languo.ai HTTP 404」。
+	languoBaseURL = "https://languodrama.com"
+	languoChannel = "蓝果短剧"
 )
 
 var (
-	languoVideoLinkPattern = regexp.MustCompile(`href="(/video/(\d+)/)"`)
-	languoTitlePattern     = regexp.MustCompile(`<strong>([^<]{1,120})</strong>`)
+	languoVideoLinkPattern  = regexp.MustCompile(`href="(/video/(\d+)/)"`)
+	languoTitlePattern      = regexp.MustCompile(`<strong>([^<]{1,120})</strong>`)
+	languoCardPattern       = regexp.MustCompile(`(?s)<article class="ll-card"[^>]*>.*?</article>`)
+	languoCardH3Pattern     = regexp.MustCompile(`<h3>([^<]{1,120})</h3>`)
+	languoCardTrackPattern  = regexp.MustCompile(`data-track-title="([^"]{1,120})"`)
+	languoCardAltPattern    = regexp.MustCompile(`alt="([^"]{1,120})"`)
+	languoCardTitlePatterns = []struct {
+		pattern *regexp.Regexp
+		group   int
+	}{
+		{languoCardH3Pattern, 1},
+		{languoCardTrackPattern, 1},
+		{languoTitlePattern, 1},
+		{languoCardAltPattern, 1},
+	}
 	languoEpLinkPattern    = regexp.MustCompile(`/video/(\d+)/ep-(\d+)/`)
 	languoPlaySrcPattern   = regexp.MustCompile(`"epPlaySrcs"\s*:\s*\{([^}]*)\}`)
 	languoPlayEntryPattern = regexp.MustCompile(`"(\d{1,4})"\s*:\s*"(https:[^"]+\.m3u8[^"]*)"`)
@@ -147,27 +163,24 @@ func (d *Downloader) fetchLanguoCatalogPage(ctx context.Context, page int, categ
 }
 
 // parseLanguoCatalogCards 从列表页 HTML 解析剧集卡片。
+//
+// 解析范围必须限定在卡片边界内（`<article class="ll-card" ...>` … `</article>`）：
+// 列表页顶部还有「搜索热榜」区，其中 `ll-sp-row` 也含 `href="/video/{id}/"`，
+// 且热榜标题用 `<strong>` 包裹 —— 若全页扫描链接，热榜会被当成卡片抓走，
+// 结果是「少量热榜标题 + 大量兜底名」的混合错误（坑 101，2026-11-18/11-27 两次实测）。
 func parseLanguoCatalogCards(body, category string) []Drama {
 	var out []Drama
 	seen := map[string]bool{}
-	for _, match := range languoVideoLinkPattern.FindAllStringSubmatchIndex(body, 300) {
-		if len(match) < 6 {
-			continue
+	for _, card := range languoCardPattern.FindAllString(body, 300) {
+		id := ""
+		if found := languoVideoLinkPattern.FindStringSubmatch(card); len(found) > 2 {
+			id = found[2]
 		}
-		id := body[match[4]:match[5]]
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
-		end := match[1] + 900
-		if end > len(body) {
-			end = len(body)
-		}
-		window := body[match[1]:end]
-		title := ""
-		if found := languoTitlePattern.FindStringSubmatch(window); len(found) > 1 {
-			title = strings.TrimSpace(languoUnescape(found[1]))
-		}
+		title := parseLanguoCardTitle(card)
 		if title == "" {
 			title = languoChannel + " " + id
 		}
@@ -182,6 +195,23 @@ func parseLanguoCatalogCards(body, category string) []Drama {
 		})
 	}
 	return out
+}
+
+// parseLanguoCardTitle 按优先级从单个卡片里提取剧名。
+//
+// 优先级：`<h3>`（当前站点结构）→ `data-track-title` 属性 → `<strong>`（旧结构兼容）
+// → 封面 `alt` → 空串（交由调用方兜底）。站点改过版（`strong` → `h3`），
+// 保留多级兜底以免下次改版再次整列失名。
+func parseLanguoCardTitle(card string) string {
+	for _, pattern := range languoCardTitlePatterns {
+		if found := pattern.pattern.FindStringSubmatch(card); len(found) > pattern.group {
+			title := strings.TrimSpace(languoUnescape(found[pattern.group]))
+			if title != "" {
+				return title
+			}
+		}
+	}
+	return ""
 }
 
 // ---- 详情 ----
@@ -391,4 +421,33 @@ func languoUnescape(value string) string {
 		`\/`, "/",
 	)
 	return replacer.Replace(value)
+}
+
+// languoTitleIsPlaceholder 判断标题是否是「蓝果短剧 + 编号」的兜底占位名。
+//
+// 用途：老版本把列表标题解析失败时写入了占位名并落库；升级后这些旧条目
+// 会因「24 小时内已检查」被更新流程跳过（见 app_sources.go 的 MetadataChecked），
+// 导致用户看到的仍是错误剧名。识别出占位名后强制重新解析即可自愈。
+func languoTitleIsPlaceholder(title string) bool {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return true
+	}
+	if title == languoChannel {
+		return true
+	}
+	prefix := languoChannel + " "
+	if !strings.HasPrefix(title, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(title, prefix)
+	if rest == "" {
+		return true
+	}
+	for index := 0; index < len(rest); index++ {
+		if rest[index] < '0' || rest[index] > '9' {
+			return false
+		}
+	}
+	return true
 }

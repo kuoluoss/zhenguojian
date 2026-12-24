@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+var providerChinaTime = time.FixedZone("CST", 8*60*60)
+
 func providerReleaseDate(value string) string {
 	value = strings.TrimSpace(value)
 	if stamp, err := time.Parse(time.RFC3339Nano, value); err == nil {

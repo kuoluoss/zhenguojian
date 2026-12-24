@@ -16,6 +16,7 @@ import 'sources_screen.dart';
 import 'widgets.dart';
 import 'resource_settings_screen.dart';
 import 'lan_screen.dart';
+import 'media_library.dart';
 
 String storageSize(int bytes) {
   if (bytes < 0) return '暂不可用';
@@ -447,7 +448,23 @@ class _StorageScreenState extends State<StorageScreen> {
                   '剩余 ${storageSize((_info!['free'] as num?)?.toInt() ?? -1)} · ${_info!['files'] ?? 0} 个文件',
                 ),
                 const SizedBox(height: 24),
-                const Text('当前下载目录'),
+                if (Platform.isAndroid) ...[
+                  const Text('成品保存位置（文件管理器可见）'),
+                  const SizedBox(height: 8),
+                  SelectableText('手机存储/Download/$appName/<剧名>/第01集.mkv'),
+                  const SizedBox(height: 6),
+                  const Text('下载过程中的原始分集、m3u8、分片和临时文件保存在应用私有目录；每集成品校验成功后自动保存到公共下载目录，并删除私有原始文件。'),
+                  if (MediaLibrary.current?.migrationStatus.isNotEmpty == true) ...[
+                    const SizedBox(height: 12),
+                    Text(MediaLibrary.current!.migrationStatus),
+                  ],
+                  if (MediaLibrary.current?.publicError.isNotEmpty == true) ...[
+                    const SizedBox(height: 8),
+                    Text(MediaLibrary.current!.publicError, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ],
+                  const SizedBox(height: 20),
+                ],
+                const Text('应用私有工作目录'),
                 const SizedBox(height: 8),
                 SelectableText(_info!['directory'] as String? ?? ''),
                 TextButton.icon(
@@ -471,7 +488,7 @@ class _StorageScreenState extends State<StorageScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Text(_error!),
                 ),
-              if (widget.store.profile.admin)
+              if (widget.store.profile.admin && !Platform.isAndroid)
                 FilledButton.icon(
                   onPressed: _busy ? null : _move,
                   icon: const Icon(Icons.drive_file_move_outline),
