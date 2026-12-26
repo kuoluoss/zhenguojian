@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"duanjuapp/native/core/hgsign"
@@ -30,26 +31,89 @@ const (
 	hongguoV5SingleUA       = "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 )
 
+// hongguoV5EmptyResponse 是 V5 取流的限流信号：网关以「200 + 空体」或 429/403
+// 表达节流。上层据此跳过旧矩阵组合风暴（风暴会延长封禁窗口），只做退避重试。
+var hongguoV5EmptyResponse = errors.New("红果取流接口限流（网关返回空体或 429/403）")
+
+// 限流冷却：一次限流确认后 60 秒内不再请求 V5 单集接口，避免用户连点重试继续加重封禁。
+const hongguoV5LimitCooldown = 60 * time.Second
+
+var (
+	hongguoV5LimitMu    sync.Mutex
+	hongguoV5LimitUntil time.Time
+)
+
+func hongguoV5LimitCooldownLeft() time.Duration {
+	hongguoV5LimitMu.Lock()
+	defer hongguoV5LimitMu.Unlock()
+	return time.Until(hongguoV5LimitUntil)
+}
+
+func hongguoV5MarkLimited() {
+	hongguoV5LimitMu.Lock()
+	hongguoV5LimitUntil = time.Now().Add(hongguoV5LimitCooldown)
+	hongguoV5LimitMu.Unlock()
+}
+
+func hongguoV5ClearLimit() {
+	hongguoV5LimitMu.Lock()
+	hongguoV5LimitUntil = time.Time{}
+	hongguoV5LimitMu.Unlock()
+}
+
 // hongguoV5SingleMedia 用注册匿名身份 + V5 签名取单集片源模型，并按既有选流规则返回 providerMedia。
+//
+// 与矩阵链路共用 hongguoMediaFromModel：主选流 → fallback_api → fplay 兜底，
+// 缺任何一段时 V5 链路都能接上（此前 V5 链路漏掉 fplay，导致 fallback 也缺直链时直接失败）。
 func (downloader *Downloader) hongguoV5SingleMedia(ctx context.Context, videoID string) (providerMedia, error) {
 	model, err := downloader.hongguoV5SingleModel(ctx, videoID)
 	if err != nil {
 		return providerMedia{}, err
 	}
-	if media, err := selectHongguoAppMedia(model); err == nil {
-		return media, nil
-	} else if media, ok := downloader.hongguoFallbackMedia(ctx, model); ok {
-		return media, nil
-	} else {
-		return providerMedia{}, err
-	}
+	return downloader.hongguoMediaFromModel(ctx, model)
 }
 
-// hongguoV5SingleModel 发一次单集取流请求。
+// hongguoV5SingleModel 发单集取流请求（含空体退避重试）。
+//
+// 2026-12-25：空体「200 + 0 字节」是网关限流的典型表现。旧实现在 V5 单次失败后
+// 立即跑旧矩阵 8 组合 + 换身份轰炸，反而触发更长冷却，越失败越被禁。
+// 现改为：V5 空体时先退避重试 1 次，仍失败返回可识别错误，由上层决定是否走矩阵。
 func (downloader *Downloader) hongguoV5SingleModel(ctx context.Context, videoID string) (map[string]any, error) {
 	if !hongguoNumericID.MatchString(videoID) {
 		return nil, errors.New("红果视频 ID 无效")
 	}
+	if left := hongguoV5LimitCooldownLeft(); left > 0 {
+		return nil, fmt.Errorf("%w（冷却中，约 %d 秒后可重试）", hongguoV5EmptyResponse, int(left.Seconds())+1)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(3 * time.Second):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if err := hongguoAppThrottle(ctx); err != nil {
+			return nil, err
+		}
+		model, err := downloader.hongguoV5SingleModelOnce(ctx, videoID)
+		if err == nil {
+			hongguoV5ClearLimit()
+			return model, nil
+		}
+		if !errors.Is(err, hongguoV5EmptyResponse) {
+			return nil, err
+		}
+		// 限流可能绑定在当前匿名身份上（实测强杀重开 App 后即恢复）：换一个
+		// 新注册的匿名身份再试一次，而不是继续用被限的那个身份空转。
+		resetHongguoPlaybackIdentity()
+	}
+	hongguoV5MarkLimited()
+	return nil, hongguoV5EmptyResponse
+}
+
+// hongguoV5SingleModelOnce 发一次单集取流请求。
+func (downloader *Downloader) hongguoV5SingleModelOnce(ctx context.Context, videoID string) (map[string]any, error) {
 	deviceID, installID, err := downloader.hongguoPlaybackIdentity(ctx)
 	if err != nil {
 		return nil, err
@@ -111,10 +175,13 @@ func (downloader *Downloader) hongguoV5SingleModel(ctx context.Context, videoID 
 		return nil, err
 	}
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: HTTP %d", hongguoV5EmptyResponse, response.StatusCode)
+		}
 		return nil, fmt.Errorf("红果取流接口 HTTP %d", response.StatusCode)
 	}
 	if len(content) == 0 {
-		return nil, errors.New("红果取流接口未返回数据")
+		return nil, hongguoV5EmptyResponse
 	}
 	var parsed map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(content))
@@ -227,4 +294,3 @@ func (downloader *Downloader) hongguoV5Detail(ctx context.Context, seriesID stri
 	}
 	return hongguoDetailEntry{}, errors.New("红果详情接口暂不可用")
 }
-

@@ -201,6 +201,11 @@ func (downloader *Downloader) hongguoPlaybackCandidateOrder() []hongguoPlaybackC
 }
 
 // hongguoPlaybackModel 按组合矩阵取某集的 video_model（含换身份、换域、退避）。
+//
+// 0.9.6+：主路是 V5 签名单集接口。V5 返回「200 + 空体 / 429 / 403」是网关限流
+// 信号（2026-12-25 实测）：此时立刻短路，不再跑旧矩阵 8 组合 + 换身份轰炸——
+// 轰炸正在封禁的接口只会把封禁从分钟级拖成小时级。非限流失败（协议变更、
+// 身份未注册等）才走旧组合兜底。
 func (downloader *Downloader) hongguoPlaybackModel(ctx context.Context, videoID string) (map[string]any, error) {
 	// 0.9.6 主路径：V5 签名单集接口（2026-12-24 起；旧接口只返回 200 空体）。
 	if model, err := downloader.hongguoV5SingleModel(ctx, videoID); err == nil {
@@ -208,6 +213,11 @@ func (downloader *Downloader) hongguoPlaybackModel(ctx context.Context, videoID 
 		return model, nil
 	} else {
 		hongguoPlaybackLastAppRequestErr = err
+		// 限流（空体 / 429 / 403）时跳过旧矩阵风暴：对正在封禁的网关连发 8 组合
+		// 只会加深封禁，直接返回，提示稍后重试。
+		if errors.Is(err, hongguoV5EmptyResponse) {
+			return nil, err
+		}
 	}
 	// 旧主路径：video_tab GET + 真实 551 Argus/Ladon 签名 + 每次 fresh 身份。
 	//
@@ -312,6 +322,9 @@ func (downloader *Downloader) hongguoPlaybackCall(ctx context.Context, host, dev
 		target = api + "?" + hongguoPlaybackQuery(deviceID, installID, khronos, ticket)
 	}
 
+	if err := hongguoAppThrottle(ctx); err != nil {
+		return nil, err
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err

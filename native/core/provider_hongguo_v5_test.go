@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +59,27 @@ func TestHongguoV5SingleIdentityFailureIsReported(t *testing.T) {
 	_, err := d.hongguoV5SingleModel(context.Background(), "7720907228483439641")
 	if err == nil || !strings.Contains(err.Error(), "身份暂不可用") {
 		t.Fatalf("expected identity unavailable error, got %v", err)
+	}
+}
+
+func TestHongguoV5CooldownShortCircuitsBeforeNetwork(t *testing.T) {
+	hongguoV5MarkLimited()
+	defer hongguoV5ClearLimit()
+	d := &Downloader{cfg: Config{}}
+	_, err := d.hongguoV5SingleModel(context.Background(), "7720907228483439641")
+	if err == nil || !errors.Is(err, hongguoV5EmptyResponse) || !strings.Contains(err.Error(), "冷却中") {
+		t.Fatalf("expected cooldown limit error, got %v", err)
+	}
+}
+
+func TestHongguoPlaybackModelSkipsMatrixOnLimit(t *testing.T) {
+	hongguoV5MarkLimited()
+	defer hongguoV5ClearLimit()
+	d := &Downloader{cfg: Config{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := d.hongguoPlaybackModel(ctx, "7720907228483439641")
+	if err == nil || !errors.Is(err, hongguoV5EmptyResponse) {
+		t.Fatalf("expected limit error short-circuit, got %v", err)
 	}
 }

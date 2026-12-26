@@ -115,6 +115,9 @@ func (d *Downloader) hongguoVideoTabModel(ctx context.Context, videoID string) (
 	if err != nil {
 		return nil, err
 	}
+	if err := hongguoAppThrottle(ctx); err != nil {
+		return nil, err
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, hongguoVideoTabAPI+"?"+query, nil)
 	if err != nil {
 		return nil, err

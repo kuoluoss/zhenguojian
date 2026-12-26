@@ -85,6 +85,16 @@ func (d *Downloader) nativeCoverAddress(ctx context.Context, drama nativeDrama) 
 		}
 		fresh, err := parseHuangguoSortDetail(body, pageURL, Drama{ID: drama.ID, Source: source, SourceID: id})
 		return nativeNormalize(fresh).Cover, err
+	case sourceLanguo:
+		fresh, _, err := d.fetchLanguoDetail(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		address := nativeNormalize(fresh).Cover
+		if address == "" {
+			return "", errors.New("蓝果详情未返回封面地址")
+		}
+		return address, nil
 	}
 	return "", errors.New("该站源暂无封面补齐接口")
 }

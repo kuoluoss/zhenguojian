@@ -26,6 +26,12 @@ val appId = when (edition) {
     else -> "com.hongguojian.app"
 }
 val allSources = edition == "all"
+// 三版各自图标（2026-12-25 第八版 G1 深色配色）：真果鉴=暖金果、蓝果鉴=澄澈蓝、红果鉴=莓红。
+val appIcon = when (edition) {
+    "all" -> "@mipmap/ic_launcher_zhenguo"
+    "languo" -> "@mipmap/ic_launcher_languo"
+    else -> "@mipmap/ic_launcher_hongguo"
+}
 
 val releaseKey = rootProject.file("key.properties")
 val releaseProperties = Properties()
@@ -50,6 +56,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["appLabel"] = appLabel
+        manifestPlaceholders["appIcon"] = appIcon
         manifestPlaceholders["appBanner"] = if (allSources) "@drawable/tv_banner_all_sources" else "@drawable/tv_banner"
     }
 

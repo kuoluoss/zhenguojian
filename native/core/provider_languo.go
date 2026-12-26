@@ -32,17 +32,24 @@ const (
 	// 而主 client 的 CheckRedirect 明确禁止跨主机跳转（防 SSRF），
 	// 继续用旧域名会稳定报「蓝果站点访问失败：languo.ai HTTP 404」。
 	languoBaseURL = "https://languodrama.com"
-	languoChannel = "蓝果短剧"
+	// 蓝果封面图 CDN：列表卡片的 data-src 与详情 JSON 的相对 cover 都落在这里。
+	// （2026-12-25 实测：详情相对路径拼到 languodrama.com 会 404，拼到该 CDN 才 200。）
+	languoCoverBaseURL = "https://pic.bnghgs.cn"
+	languoChannel      = "蓝果短剧"
 )
 
 var (
-	languoVideoLinkPattern  = regexp.MustCompile(`href="(/video/(\d+)/)"`)
-	languoTitlePattern      = regexp.MustCompile(`<strong>([^<]{1,120})</strong>`)
-	languoCardPattern       = regexp.MustCompile(`(?s)<article class="ll-card"[^>]*>.*?</article>`)
-	languoCardH3Pattern     = regexp.MustCompile(`<h3>([^<]{1,120})</h3>`)
-	languoCardTrackPattern  = regexp.MustCompile(`data-track-title="([^"]{1,120})"`)
-	languoCardAltPattern    = regexp.MustCompile(`alt="([^"]{1,120})"`)
-	languoCardTitlePatterns = []struct {
+	languoVideoLinkPattern = regexp.MustCompile(`href="(/video/(\d+)/)"`)
+	languoTitlePattern     = regexp.MustCompile(`<strong>([^<]{1,120})</strong>`)
+	languoCardPattern      = regexp.MustCompile(`(?s)<article class="ll-card"[^>]*>.*?</article>`)
+	languoCardH3Pattern    = regexp.MustCompile(`<h3>([^<]{1,120})</h3>`)
+	languoCardTrackPattern = regexp.MustCompile(`data-track-title="([^"]{1,120})"`)
+	languoCardAltPattern   = regexp.MustCompile(`alt="([^"]{1,120})"`)
+	// 列表卡片封面是懒加载：src 是占位图，真地址在 data-src（带 auth_key，去掉 query 仍 200）。
+	languoCardDataSrcPattern = regexp.MustCompile(`data-src="([^"]{1,1000})"`)
+	// 详情页主海报（JSON cover 缺失时的兜底）。
+	languoDetailPosterPattern = regexp.MustCompile(`(?s)<img[^>]*class="[^"]*lw-frame__poster[^"]*"[^>]*data-src="([^"]{1,1000})"`)
+	languoCardTitlePatterns   = []struct {
 		pattern *regexp.Regexp
 		group   int
 	}{
@@ -184,12 +191,18 @@ func parseLanguoCatalogCards(body, category string) []Drama {
 		if title == "" {
 			title = languoChannel + " " + id
 		}
+		cover := ""
+		if found := languoCardDataSrcPattern.FindStringSubmatch(card); len(found) > 1 {
+			cover = languoCoverURL(found[1])
+		}
 		out = append(out, Drama{
 			ID:           providerDramaID(sourceLanguo, id),
 			Source:       sourceLanguo,
 			SourceID:     id,
 			Title:        title,
 			Name:         title,
+			Cover:        cover,
+			CoverURL:     cover,
 			CategoryName: category,
 			ChannelName:  languoChannel,
 		})
@@ -212,6 +225,38 @@ func parseLanguoCardTitle(card string) string {
 		}
 	}
 	return ""
+}
+
+// languoCoverURL 把蓝果的封面地址规范成可长期使用的绝对 URL。
+//
+// 列表 data-src 与详情 JSON cover 都带时效签名（auth_key，#fb=…）；2026-12-25
+// 实测去掉 query / fragment 后 CDN 仍 200，所以这里统一剥掉，避免缓存里的封面
+// 过期失效。相对路径（/upload_01/...）归一到图片 CDN，而不是站点主域（主域 404）。
+func languoCoverURL(raw string) string {
+	value := strings.TrimSpace(languoUnescape(raw))
+	if value == "" {
+		return ""
+	}
+	if strings.HasPrefix(value, "//") {
+		value = "https:" + value
+	}
+	if index := strings.IndexAny(value, "?#"); index >= 0 {
+		value = value[:index]
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	if strings.HasPrefix(value, "/") {
+		value = languoCoverBaseURL + value
+	} else if !strings.HasPrefix(strings.ToLower(value), "http://") && !strings.HasPrefix(strings.ToLower(value), "https://") {
+		value = languoCoverBaseURL + "/" + strings.TrimPrefix(value, "/")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return ""
+	}
+	return parsed.String()
 }
 
 // ---- 详情 ----
@@ -256,9 +301,11 @@ func parseLanguoDetailMeta(body, sourceID string) Drama {
 	}
 	cover := ""
 	if found := languoCoverPattern.FindStringSubmatch(decoded); len(found) > 1 {
-		cover = strings.TrimSpace(found[1])
-		if strings.HasPrefix(cover, "/") {
-			cover = languoBaseURL + cover
+		cover = languoCoverURL(found[1])
+	}
+	if cover == "" {
+		if found := languoDetailPosterPattern.FindStringSubmatch(decoded); len(found) > 1 {
+			cover = languoCoverURL(found[1])
 		}
 	}
 	score := ""

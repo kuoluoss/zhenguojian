@@ -15,7 +15,7 @@
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
-        android:icon="@drawable/app_icon"
+        android:icon="${appIcon}"
         android:banner="${appBanner}"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
