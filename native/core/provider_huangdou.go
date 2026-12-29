@@ -165,8 +165,30 @@ func (c *huangdouAPIClient) call(ctx context.Context, path string, data map[stri
 			c.host = "https://xqjurgek.top"
 		}
 	}
-	return lastErr
+	if lastErr != nil {
+		return huangdouUpstreamUnavailable(ctx, lastErr)
+	}
+	return nil
 }
+
+func huangdouUpstreamUnavailable(ctx context.Context, cause error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	var apiErr *huangdouAPIError
+	if errors.As(cause, &apiErr) {
+		return cause
+	}
+	return &huangdouUnavailableError{cause: cause}
+}
+
+type huangdouUnavailableError struct{ cause error }
+
+func (failure *huangdouUnavailableError) Error() string {
+	return "黄豆上游服务暂不可用：站点入口已失效或已更换，暂时无法更新该源。"
+}
+
+func (failure *huangdouUnavailableError) Unwrap() error { return failure.cause }
 
 type huangdouAPIError struct {
 	code    string

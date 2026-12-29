@@ -89,7 +89,7 @@ func TestFinishDownloadSwitchesToPublicAndRemovesPrivateSource(t *testing.T) {
 		t.Fatal("private m3u8 source not removed after public finish")
 	}
 	plan, handled, err := manager.localPlan("languo:70002", 3)
-	if err != nil || !handled || !plan.Local || plan.URL != "content://public/tree/primary%3ADownload" {
+	if err != nil || !handled || !plan.Local || plan.URL != "content://public/tree/primary%3ADownload" || plan.Key != job.Key {
 		t.Fatalf("local playback does not use public finished file: %+v %v %v", plan, handled, err)
 	}
 	info := engine.migrationInfo()
@@ -106,7 +106,7 @@ func TestFinishDownloadSwitchesToPublicAndRemovesPrivateSource(t *testing.T) {
 		t.Fatal("restart lost finished public location")
 	}
 	plan, _, err = restarted.localPlan("languo:70002", 3)
-	if err != nil || plan.URL != "content://public/tree/primary%3ADownload" {
+	if err != nil || plan.URL != "content://public/tree/primary%3ADownload" || plan.Key != job.Key {
 		t.Fatalf("restarted local playback not from public finished file: %+v %v", plan, err)
 	}
 }

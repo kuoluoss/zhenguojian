@@ -307,4 +307,56 @@ void main() {
       store.dispose();
     },
   );
+
+  testWidgets(
+    'huangguo group expands failed card without PageStorage type conflict',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = LocalStore(await SharedPreferences.getInstance());
+      final repository = SourceFixtureRepository();
+      repository.statuses['huangguo-video'] = SourceStatus.fromJson({
+        'source': 'huangguo-video',
+        'count': 3057,
+        'operation': 'update',
+        'stage': '未完成',
+        'error': '补齐剧集资料失败 6 条：huangguoai.world HTTP 404',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SourcesScreen(repository: repository, store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final groupTitle = find.text('黄果');
+      await tester.scrollUntilVisible(
+        groupTitle,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(groupTitle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // 再收起/展开一次，让 PageStorage 中已保存展开 bool 与新 Scrollable 读取同槽位的路径必定经过。
+      await tester.tap(groupTitle);
+      await tester.pumpAndSettle();
+      await tester.tap(groupTitle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final error = find.byType(SelectableText);
+      await tester.scrollUntilVisible(
+        error,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(error, findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(error).data,
+        contains('huangguoai.world HTTP 404'),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      store.dispose();
+    },
+  );
 }

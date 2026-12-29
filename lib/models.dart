@@ -25,7 +25,7 @@ class SourceSite {
   static const hongguo = SourceSite('hongguo', '红果', '短剧 · 漫剧 · AI 剧');
   static const languo = SourceSite('languo', '蓝果', '男同短剧 · GV');
   static const knownValues = [
-    SourceSite('huangdou', '黄豆', '精选短剧'),
+    SourceSite('huangdou', '黄豆', '已停用 · 上游入口不可用'),
     SourceSite('huangju', '黄剧', '热门 · 最新 · 分类短剧'),
     SourceSite('huangguo-video', '黄果剧场', '视频剧集'),
     SourceSite('huangguoai', '黄果 AI', 'AI 短剧'),

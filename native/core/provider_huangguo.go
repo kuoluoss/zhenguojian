@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	huangguoVideoBaseURL = "https://huangguoai.fit"
+	huangguoVideoBaseURL = "https://huangguoai.world"
 
 	reDetailHref      = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/detail/([^"'/?#]+)[^"']*)["'][^>]*>.*?</a>`)
 	reDramaCardStart  = regexp.MustCompile(`(?is)<div\b[^>]*class=["'][^"']*\bhg-drama-card\b[^"']*["'][^>]*>`)
@@ -91,7 +91,7 @@ func canonicalProviderSource(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "huangguo", "huangguoai", "huangguoai.com":
 		return sourceHuangguoAI
-	case "huangguo-video", "huangguo.video", "huangguoai.fit":
+	case "huangguo-video", "huangguo.video", "huangguoai.fit", "huangguoai.world":
 		return sourceHuangguoVideo
 	case "huangdou", "tideember.cc", "xqjurgek.top":
 		return sourceHuangdou
@@ -231,9 +231,10 @@ func (d *Downloader) fetchHuangguoVideoDetail(ctx context.Context, sourceID stri
 	if !strings.HasPrefix(detailPath, "series/") && !strings.HasPrefix(detailPath, "video/") {
 		detailPath = "series/" + detailPath
 	}
-	detailURL := strings.TrimRight(huangguoVideoBaseURL, "/") + "/" + detailPath
+	baseURL := d.providerBaseURL(sourceHuangguoVideo)
+	detailURL := strings.TrimRight(baseURL, "/") + "/" + detailPath
 	// 与 AI 详情一致：多镜像候选时并行竞速，避免串行等待。
-	body, err := d.fetchProviderTextRacing(ctx, detailURL, huangguoVideoBaseURL+"/")
+	body, err := d.fetchProviderTextRacing(ctx, detailURL, baseURL+"/")
 	if err != nil {
 		return Drama{}, nil, err
 	}
@@ -309,7 +310,7 @@ func (d *Downloader) fetchProviderText(ctx context.Context, rawURL, referer stri
 			timeout := providerTimeout
 			if len(candidates) > 1 {
 				timeout = 5 * time.Second
-			} else if parsed, parseErr := url.Parse(candidate); parseErr == nil && strings.HasSuffix(strings.ToLower(parsed.Hostname()), "huangguoai.fit") {
+			} else if host := strings.ToLower(func() string { parsed, _ := url.Parse(candidate); return parsed.Hostname() }()); strings.HasSuffix(host, "huangguoai.fit") || strings.HasSuffix(host, "huangguoai.world") {
 				// 黄果剧场（Cloudflare）详情页直连常需 15~25 秒，默认 12 秒会误判超时。
 				timeout = 30 * time.Second
 			}

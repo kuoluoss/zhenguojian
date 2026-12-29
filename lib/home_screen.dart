@@ -1878,7 +1878,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         messages.add(
           '${source.name}：${status.stage.isEmpty ? '准备更新' : status.stage}'
           '${status.total > 0 ? ' ${status.completed}/${status.total}' : ''}'
-          '${!status.running && status.added > 0 ? ' · 新增 ${status.added} 部' : ''}',
+          '${!status.running && status.added > 0 ? ' · 新增 ${status.added} 部' : ''}'
+          '${!status.running && status.notice.isNotEmpty ? ' · ${status.notice}' : ''}',
         );
       } else if (busy) {
         messages.add('${source.name}：正在启动');

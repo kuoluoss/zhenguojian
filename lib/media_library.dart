@@ -251,19 +251,27 @@ class MediaLibrary extends ChangeNotifier {
         final file = PublicStoreFile(uri: uri, relative: '${job.publicFolder}/${job.publicFile}', size: job.publicBytes, modified: 0);
         final info = await PublicStore.probe(file);
         if (info != null) {
-          return PlaybackPlan(url: uri, local: true, quality: job.actualQuality, jobId: job.id, publicPath: uri, publicBytes: job.publicBytes);
+          return PlaybackPlan(url: uri, local: true, decryptionKey: await _localDecryptionKey(drama, episode), quality: job.actualQuality, jobId: job.id, publicPath: uri, publicBytes: job.publicBytes);
         }
       } else if (uri.startsWith('file://') || uri.startsWith('/')) {
         final local = uri.startsWith('file://') ? Uri.parse(uri).toFilePath() : uri;
         final stat = await File(local).exists() ? await File(local).stat() : null;
         if (stat != null && stat.type == FileSystemEntityType.file && stat.size > 0) {
-          return PlaybackPlan(url: uri, local: true, quality: job.actualQuality, jobId: job.id, publicPath: local, publicBytes: job.publicBytes);
+          return PlaybackPlan(url: uri, local: true, decryptionKey: await _localDecryptionKey(drama, episode), quality: job.actualQuality, jobId: job.id, publicPath: local, publicBytes: job.publicBytes);
         }
       }
       await repository.requeueFinished(job.id);
       throw AppFailure('公共下载目录中的成品已不存在，正在重新下载，请稍候', code: 'local_media');
     }
     return repository.rawLocalPlayback(drama, episode);
+  }
+
+  Future<String> _localDecryptionKey(Drama drama, Episode episode) async {
+    try {
+      return (await repository.rawLocalPlayback(drama, episode))?.decryptionKey ?? '';
+    } catch (_) {
+      return '';
+    }
   }
 
   Future<void> reload({bool duringTask = false}) async {

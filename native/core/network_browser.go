@@ -73,6 +73,11 @@ func (transport *huangguoBrowserTransport) createClient(proxy string) (browserHT
 	if transport.insecure {
 		options = append(options, tlsclient.WithInsecureSkipVerify())
 	}
+	if proxy == "" {
+		// tls-client 不允许在设置代理时同时提供自定义 dialer；
+		// 只有直连时才启用 IPv4 优先/地址轮换，走 VPN/代理时保持原行为。
+		options = append(options, tlsclient.WithDialContext(dialProviderPreferIPv4))
+	}
 	return tlsclient.NewHttpClient(tlsclient.NewNoopLogger(), options...)
 }
 

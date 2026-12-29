@@ -234,6 +234,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
       }
     }
     if (status.error.isNotEmpty) text.writeln(status.error);
+    if (status.notice.isNotEmpty) text.writeln(status.notice);
+    if (status.accessError.isNotEmpty) text.writeln(status.accessError);
     if (status.storageError.isNotEmpty) text.writeln(status.storageError);
     await Clipboard.setData(ClipboardData(text: text.toString()));
     if (mounted) {
@@ -446,12 +448,28 @@ class _SourcesScreenState extends State<SourcesScreen> {
                   style: TextStyle(color: colors.error),
                 ),
               ),
+            if (seconds == 0 && status != null && status.notice.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(status.notice),
+              ),
             if (error.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: SelectableText(
                   error,
+                  // 必须与黄果分组 ExpansionTile 的 PageStorageKey 区分开，
+                  // 否则内部 Scrollable 会把展开状态的 bool 当成 double? 滚动偏移读取。
+                  key: PageStorageKey<String>('source-error-${source.id}'),
                   style: TextStyle(color: colors.error),
+                ),
+              ),
+            if (status != null && status.accessError.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '最近一次访问错误：${status.accessError}',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             if (status != null && status.storageError.isNotEmpty)

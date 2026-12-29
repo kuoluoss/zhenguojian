@@ -5,15 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type nativeSourceTask struct {
 	cancel context.CancelFunc
+}
+
+// isLanguoPageMissing 蓝果相邻历史页返回 404 表示站点的分页已翻到底（站点只有有限页），
+// 不是站点整体不可用。首页 404 仍照常报错。
+func isLanguoPageMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "languodrama.com") && strings.Contains(text, "404")
 }
 
 type nativeSourceRecord struct {
@@ -24,6 +36,8 @@ type nativeSourceRecord struct {
 	Total           int                  `json:"total"`
 	Added           int                  `json:"added"`
 	Error           string               `json:"error,omitempty"`
+	Notice          string               `json:"notice,omitempty"`
+	AccessError     string               `json:"accessError,omitempty"`
 	NeedsSave       bool                 `json:"needsSave,omitempty"`
 	StartedAt       time.Time            `json:"startedAt"`
 	FinishedAt      time.Time            `json:"finishedAt"`
@@ -48,6 +62,8 @@ type nativeSourceStatus struct {
 	Total        int                 `json:"total"`
 	Added        int                 `json:"added"`
 	Error        string              `json:"error,omitempty"`
+	Notice       string              `json:"notice,omitempty"`
+	AccessError  string              `json:"accessError,omitempty"`
 	StorageError string              `json:"storageError,omitempty"`
 	StartedAt    time.Time           `json:"startedAt"`
 	FinishedAt   time.Time           `json:"finishedAt"`
@@ -142,9 +158,19 @@ func (engine *nativeEngine) loadSourceRecords() {
 				}
 			}
 		}
+		// 旧版本把「已更新一批，可继续更新剩余内容」等中性提示写进了 error；
+		// 以及把播放/详情取流错误写进了站源任务记录。启动时把这两类迁移到各自字段。
+		if record.Error == batchContinueNotice {
+			record.Notice, record.Error = batchContinueNotice, ""
+		}
+		if record.AccessError == "" && record.Error != "" && (record.Stage == "访问失败" || record.Stage == "已完成") {
+			record.AccessError, record.Error = record.Error, ""
+		}
 		engine.sourceRecords[source] = record
 	}
 }
+
+const batchContinueNotice = "已更新一批，可继续更新剩余内容"
 
 func (engine *nativeEngine) saveSourceRecordsLocked() error {
 	body, err := json.Marshal(engine.sourceRecords)
@@ -181,9 +207,15 @@ func (engine *nativeEngine) sourceStatusLocked(source string) nativeSourceStatus
 	if warning != "" && !record.Running && stage == "已完成" {
 		stage = "等待保存"
 	}
-	return nativeSourceStatus{Source: source, Count: len(engine.catalogs[source]), UnknownVIP: unknownVIP, Page: max(1, state.Page), HasMore: !found || state.HasMore,
+	hasMore := !found || state.HasMore
+	if source == sourceHuangdou {
+		// 已停用的站源没有“可继续加载”的下一页，避免一键全部更新对它空转。
+		hasMore = false
+	}
+	return nativeSourceStatus{Source: source, Count: len(engine.catalogs[source]), UnknownVIP: unknownVIP, Page: max(1, state.Page), HasMore: hasMore,
 		UpdatedAt: state.UpdatedAt, Operation: record.Operation, Running: record.Running, Stage: stage,
 		Completed: record.Completed, Total: record.Total, Added: record.Added, Error: record.Error,
+		Notice: record.Notice, AccessError: record.AccessError,
 		StorageError: warning,
 		StartedAt:    record.StartedAt, FinishedAt: record.FinishedAt, RetryAt: record.RetryAt, Health: record.Health}
 }
@@ -212,6 +244,19 @@ func (engine *nativeEngine) startSourceTask(source, operation string, drama nati
 	}
 	if operation == "vipMetadata" && source != sourceHuangdou {
 		return nativeSourceStatus{}, errors.New("当前站源不需要补齐 VIP 资料")
+	}
+	if source == sourceHuangdou {
+		// 黄豆上游入口已失效（2026-12-29 确认）：停用该站源，不再发起网络请求，
+		// 也不再把“未完成”红字留在每轮更新里。保留已知记录供历史数据展示。
+		engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
+			now := time.Now()
+			record.Operation, record.Running, record.Stage = operation, false, "已停用"
+			record.Completed, record.Total, record.Added = 0, 0, 0
+			record.Error, record.Notice = "", "黄豆上游入口已失效，该站源已停用"
+			record.StartedAt, record.FinishedAt = now, now
+			record.RetryAt = time.Time{}
+		})
+		return engine.sourceStatus(source), nil
 	}
 	if drama.ID != "" && (!nativeDramaAvailable(drama) || sourceFromDramaID(drama.ID) != source) {
 		return nativeSourceStatus{}, errNativeBuildSource
@@ -244,7 +289,7 @@ func (engine *nativeEngine) startSourceTask(source, operation string, drama nati
 	// 这里给它更长的窗口，让一轮能真正跑完；并发度仍由 requestLimiter 控制，
 	// 不会因为窗口变长而增加请求压力。
 	taskTimeout := 10 * time.Minute
-	if operation == "metadata" || operation == "vipMetadata" {
+	if operation == "metadata" || operation == "vipMetadata" || operation == "update" {
 		taskTimeout = 30 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
@@ -253,7 +298,8 @@ func (engine *nativeEngine) startSourceTask(source, operation string, drama nati
 	previous.Operation, previous.Running, previous.Stage = operation, true, "准备中"
 	previous.Completed, previous.Total, previous.Added = 0, 0, 0
 	previous.NeedsSave = false
-	previous.Error, previous.StartedAt, previous.FinishedAt, previous.RetryAt = "", time.Now(), time.Time{}, time.Time{}
+	previous.AccessError = ""
+	previous.Error, previous.Notice, previous.StartedAt, previous.FinishedAt, previous.RetryAt = "", "", time.Now(), time.Time{}, time.Time{}
 	engine.sourceRecords[source] = previous
 	engine.saveSourceRecordsLocked()
 	status := engine.sourceStatusLocked(source)
@@ -281,43 +327,43 @@ func (engine *nativeEngine) runSourceTask(ctx context.Context, source, operation
 		if recover() != nil {
 			err = errors.New("站源任务处理失败，已保留缓存")
 		}
+		// 必须在取消任务上下文之前取样：task.cancel() 会让 ctx.Err() 变成 context.Canceled，
+		// 之后无法再区分「任务自身到期」与「某次请求的独立超时」。
+		taskCtxErr := ctx.Err()
 		task.cancel()
 		engine.mu.Lock()
 		defer engine.mu.Unlock()
 		delete(engine.sourceTasks, source)
 		record := engine.sourceRecords[source]
 		record.Running, record.FinishedAt = false, time.Now()
+		record.Notice, record.Error = "", ""
 		record.Stage = "已完成"
 		if err != nil {
-			record.Stage, record.Error = "未完成", publicError(err).Error()
 			var persistence *nativePersistenceError
-			if errors.As(err, &persistence) {
+			var backoff *requestBackoff
+			var unavailable *metadataUnavailableError
+			switch {
+			case errors.Is(err, context.Canceled):
+				record.Stage = "已停止"
+				record.Notice = "已保留更新内容，可稍后继续"
+			case taskCtxErr == context.DeadlineExceeded && (operation == "update" || operation == "more"):
+				// 只有任务自身到期才按分批续跑处理；任何单条请求的超时都属于失败，不能被当作正常提示。
+				record.Stage = "可继续更新"
+				record.Notice = batchContinueNotice
+			case errors.As(err, &persistence):
 				record.NeedsSave, record.Error = engine.catalogSaveError != nil, ""
 				record.Stage = "已保存，可继续更新"
 				if record.NeedsSave {
 					record.Stage = "等待保存"
+					record.Error = publicError(err).Error()
 				}
+			case errors.As(err, &unavailable):
+				// 单条资料在源头已下架（404）属于长尾缺失，不代表本轮更新失败。
+				record.Stage = "已完成"
+				record.Notice = unavailable.Error()
+			default:
+				record.Stage, record.Error = "未完成", publicError(err).Error()
 			}
-			if errors.Is(err, context.Canceled) {
-				record.Stage, record.Error = "已停止", "已保留更新内容，可稍后继续"
-			}
-			if errors.Is(err, context.DeadlineExceeded) {
-				// 0.2.27：分批更新改为前端自动续批（用户反馈第 3 条），
-				// 到时间上限只是"本批结束"，不是失败。
-				// 因此这里不再标记为"未完成/错误"，而是标记为"可继续"，
-				// 由前端在检测到 hasMore 时自动发起下一批。
-				record.Stage = "可继续更新"
-				// 0.6.11 修正（用户反馈"黄剧源会出现更新已到时间上限，已保存进度，
-				// 怎么回事，是更新超时吗"）：
-				//
-				// 原文案"本次更新已到时间上限，已保存进度"写在 `record.Error` 里，
-				// 前端按错误样式展示，看起来像报错。但它**不是错误**，而是
-				// "本批跑满 10 分钟（`app_sources.go` 的分批上限）、已存盘、可继续"，
-				// 属正常的分批续跑。改成中性描述，并去掉"时间上限"这种
-				// 容易让人误解为"超时失败"的措辞。
-				record.Error = "已更新一批，可继续更新剩余内容"
-			}
-			var backoff *requestBackoff
 			if errors.As(err, &backoff) {
 				record.RetryAt = backoff.until
 			}
@@ -329,8 +375,113 @@ func (engine *nativeEngine) runSourceTask(ctx context.Context, source, operation
 		err = engine.checkSource(ctx, source, drama, operation == "check")
 	} else {
 		ctx = context.WithValue(ctx, backgroundCatalogKey{}, true)
-		err = engine.updateSource(ctx, source, operation)
+		err = engine.updateSourceWithRetry(ctx, source, operation)
 	}
+}
+
+const (
+	sourceUpdateTransientRetries = 2
+	sourceRetryMinRemaining      = 2 * time.Minute
+)
+
+// updateSourceWithRetry 在整轮更新因瞬时网络错误失败时重新跑一轮。
+// 入口请求与单条资料请求本身已有重试；这里覆盖“多次请求后仍被 reset/超时”的整轮网络抖动。
+func (engine *nativeEngine) updateSourceWithRetry(ctx context.Context, source, operation string) error {
+	err := engine.updateSource(ctx, source, operation)
+	if operation != "update" || err == nil || ctx.Err() != nil || !isTransientSourceError(err) {
+		return err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) < sourceRetryMinRemaining {
+		return err
+	}
+	for attempt := 1; attempt <= sourceUpdateTransientRetries; attempt++ {
+		engine.recordSourceRetry(source, "warning", "source.update_retry", attempt, err)
+		engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
+			record.Stage = fmt.Sprintf("网络不稳定，正在重试（%d/%d）", attempt, sourceUpdateTransientRetries)
+		})
+		select {
+		case <-time.After(time.Duration(attempt) * 3 * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err = engine.updateSource(ctx, source, operation)
+		if err == nil {
+			engine.recordSourceRetry(source, "info", "source.update_recovered", attempt, nil)
+			return nil
+		}
+		if ctx.Err() != nil {
+			engine.recordSourceRetry(source, "warning", "source.update_retry_interrupted", attempt, err)
+			return err
+		}
+		if !isTransientSourceError(err) {
+			engine.recordSourceRetry(source, "error", "source.update_retry_stopped", attempt, err)
+			return err
+		}
+	}
+	engine.recordSourceRetry(source, "error", "source.update_retry_exhausted", sourceUpdateTransientRetries, err)
+	return err
+}
+
+func (engine *nativeEngine) recordSourceRetry(source, level, event string, attempt int, err error) {
+	if engine.downloader == nil || engine.downloader.diagnostics == nil {
+		return
+	}
+	message := ""
+	if err != nil {
+		message = publicError(err).Error()
+	}
+	engine.downloader.recordDiagnostic(diagnosticEvent{
+		Level: level, Event: event, Source: source, Attempt: attempt, Message: message,
+	})
+}
+
+func isTransientSourceError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var backoff *requestBackoff
+	if errors.As(err, &backoff) {
+		return false
+	}
+	var persistence *nativePersistenceError
+	if errors.As(err, &persistence) {
+		return false
+	}
+	var unavailable *huangdouUnavailableError
+	if errors.As(err, &unavailable) {
+		return false
+	}
+	var metadataFailureError *metadataFailure
+	if errors.As(err, &metadataFailureError) {
+		return false
+	}
+	var metadataUnavailable *metadataUnavailableError
+	if errors.As(err, &metadataUnavailable) {
+		return false
+	}
+	var statusErr *catalogHTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.status == http.StatusRequestTimeout || statusErr.status == http.StatusTooManyRequests || statusErr.status >= 500
+	}
+	text := strings.ToLower(err.Error())
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	for _, needle := range []string{
+		"connection reset", "connection refused", "broken pipe", "unexpected eof",
+		"timeout", "deadline exceeded", "no such host", "network is unreachable",
+		"tls handshake", "temporarily unavailable", "connection aborted",
+		"server closed idle connection", "eof",
+	} {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (engine *nativeEngine) updateSource(ctx context.Context, source, operation string) error {
@@ -383,6 +534,13 @@ func (engine *nativeEngine) updateSource(ctx context.Context, source, operation 
 			}
 			page, err := engine.nativeCatalog(ctx, nativeInput{Source: source, Page: next, Force: true})
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if next > 1 && source == sourceLanguo && isLanguoPageMissing(err) {
+					engine.markCatalogTail(ctx, source)
+					break
+				}
 				return err
 			}
 			// 只有持久化失败才中断（数据没存下去，继续翻页没有意义）。
@@ -447,93 +605,222 @@ func (engine *nativeEngine) updateSource(ctx context.Context, source, operation 
 	engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
 		record.Stage, record.Completed, record.Total = "补齐剧集资料", 0, len(pending)
 	})
-	// 并发补齐资料。
-	//
-	// 并发度由 requestLimiter 控制（它还负责请求间隔与站点退避），
-	// 这里只负责「同时发起多少个详情任务」，因此上限取 pending 长度即可。
-	// 每部失败只记录、不中断整批：旧实现遇到 2 次失败或站点退避就 break，
-	// 导致大库永远补不完；现在失败的条目由 MetadataRetryAt 退避后重试。
+	if err := engine.enrichSourceMetadata(ctx, source, operation, pending); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	return nil
+}
+
+// markCatalogTail 把已确认的末页状态落盘（hasMore=false），避免每次更新都在同一个 404 结束。
+func (engine *nativeEngine) markCatalogTail(ctx context.Context, source string) {
+	if ctx.Err() != nil {
+		return
+	}
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	state := engine.catalogStates[source]
+	if !state.HasMore {
+		return
+	}
+	state.HasMore = false
+	state.Warning = ""
+	state.UpdatedAt = time.Now()
+	engine.catalogStates[source] = state
+	_ = engine.writeCatalogDiskLocked()
+}
+
+// metadataFailure 记录一批资料补齐里失败了多少条，以及首个失败原因（便于定位）。
+type metadataFailure struct {
+	count int
+	first error
+}
+
+func (failure *metadataFailure) Error() string {
+	return fmt.Sprintf("补齐剧集资料失败 %d 条：%v", failure.count, publicError(failure.first))
+}
+
+func (failure *metadataFailure) Unwrap() error { return failure.first }
+
+// metadataUnavailableError 表示部分剧集资料在源头已下架（HTTP 404）。
+// 这类长尾缺失不把整源标成“未完成”；数量会通过 24 小时退避自然收敛。
+type metadataUnavailableError struct {
+	count int
+}
+
+func (unavailable *metadataUnavailableError) Error() string {
+	return fmt.Sprintf("%d 部剧集资料缺失（上游 404），已记录并稍后重试", unavailable.count)
+}
+
+func isCatalogHTTPNotFound(err error) bool {
+	var statusErr *catalogHTTPStatusError
+	return errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound
+}
+
+func metadataWorkers(source string) (int, time.Duration) {
+	switch canonicalProviderSource(source) {
+	case sourceHuangguoAI:
+		return 2, 400 * time.Millisecond
+	case sourceHuangdou:
+		return 2, 300 * time.Millisecond
+	case sourceHuangju:
+		return 3, 300 * time.Millisecond
+	case sourceHuangguoVideo:
+		return 4, 700 * time.Millisecond
+	case sourceLanguo:
+		return 2, 500 * time.Millisecond
+	case sourceCloudFront:
+		return 2, 300 * time.Millisecond
+	case sourceHongguo:
+		return 2, 400 * time.Millisecond
+	default:
+		return 2, 300 * time.Millisecond
+	}
+}
+
+// enrichSourceMetadata 按站源限定的 worker 数与发送间隔补齐资料。
+// 单个条目失败不中断整批，但失败会如实返回，不再被任何一条超时掩盖成“可继续更新”。
+func (engine *nativeEngine) enrichSourceMetadata(ctx context.Context, source, operation string, pending []nativeDrama) error {
+	_ = operation
+	if len(pending) == 0 {
+		return nil
+	}
+	workers, interval := metadataWorkers(source)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(pending) {
+		workers = len(pending)
+	}
 	var (
-		failuresMu sync.Mutex
-		failures   []error
-		completed  int
+		failuresMu  sync.Mutex
+		failure     metadataFailure
+		unavailable metadataUnavailableError
+		indexMu     sync.Mutex
+		next        int
+		completed   atomic.Int64
 	)
 	var wg sync.WaitGroup
-	for _, drama := range pending {
-		if ctx.Err() != nil {
-			break
-		}
+	for worker := 0; worker < workers; worker++ {
 		wg.Add(1)
-		go func(drama nativeDrama) {
+		go func(worker int) {
 			defer wg.Done()
-			if ctx.Err() != nil {
-				return
-			}
-			result, err := engine.nativeDetail(ctx, drama)
-			unknownVIP := false
-			if err == nil {
-				fresh := result.(map[string]any)["drama"].(nativeDrama)
-				var metadataErr error
-				if nativeNeedsExtraMetadata(fresh) {
-					fresh, metadataErr = engine.nativeExtraMetadata(ctx, fresh)
-				}
-				unknownVIP = source == sourceHuangdou && fresh.VIP == nil
-				engine.mu.Lock()
-				engine.catalogs[source] = mergeNativeCatalog(engine.catalogs[source], []nativeDrama{fresh})
-				for key, items := range engine.catalogs {
-					if !strings.HasPrefix(key, source+"|") {
-						continue
-					}
-					for index := range items {
-						if items[index].ID == fresh.ID {
-							items[index] = mergeNativeDrama(items[index], fresh)
-						}
-					}
-				}
-				err = engine.writeCatalogDiskLocked()
-				engine.mu.Unlock()
-				if err == nil {
-					err = metadataErr
+			if worker > 0 {
+				select {
+				case <-time.After(time.Duration(worker) * interval):
+				case <-ctx.Done():
+					return
 				}
 			}
-			failuresMu.Lock()
-			completed++
-			done := completed
-			if err != nil {
-				var persistence *nativePersistenceError
-				if !errors.As(err, &persistence) {
-					failures = append(failures, err)
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				indexMu.Lock()
+				if next >= len(pending) {
+					indexMu.Unlock()
+					return
+				}
+				drama := pending[next]
+				next++
+				indexMu.Unlock()
+				engine.processMetadataDrama(ctx, source, drama, &failure, &unavailable, &failuresMu, &completed)
+				if ctx.Err() != nil {
+					return
+				}
+				select {
+				case <-time.After(interval):
+				case <-ctx.Done():
+					return
 				}
 			}
-			failuresMu.Unlock()
-			engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
-				record.Completed = done
-				record.MetadataCursor = drama.ID
-				if err == nil {
-					if record.MetadataChecked == nil {
-						record.MetadataChecked = map[string]time.Time{}
-					}
-					record.MetadataChecked[drama.ID] = time.Now()
-					delete(record.MetadataRetryAt, drama.ID)
-					if unknownVIP {
-						if record.MetadataRetryAt == nil {
-							record.MetadataRetryAt = map[string]time.Time{}
-						}
-						record.MetadataRetryAt[drama.ID] = time.Now().Add(5 * time.Minute)
-					}
-				} else if ctx.Err() == nil {
-					if record.MetadataRetryAt == nil {
-						record.MetadataRetryAt = map[string]time.Time{}
-					}
-					retry := 5 * time.Minute
-					if strings.Contains(err.Error(), "404") {
-						retry = 24 * time.Hour
-					}
-					record.MetadataRetryAt[drama.ID] = time.Now().Add(retry)
-				}
-			})
-		}(drama)
+		}(worker)
 	}
 	wg.Wait()
-	return errors.Join(failures...)
+	if failure.count > 0 && ctx.Err() == nil {
+		return &failure
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if unavailable.count > 0 {
+		return &unavailable
+	}
+	return nil
+}
+
+func (engine *nativeEngine) processMetadataDrama(ctx context.Context, source string, drama nativeDrama, failure *metadataFailure, unavailable *metadataUnavailableError, failureMu *sync.Mutex, completed *atomic.Int64) {
+	result, err := engine.nativeDetail(ctx, drama)
+	unknownVIP := false
+	if err == nil {
+		fresh := result.(map[string]any)["drama"].(nativeDrama)
+		var metadataErr error
+		if nativeNeedsExtraMetadata(fresh) {
+			fresh, metadataErr = engine.nativeExtraMetadata(ctx, fresh)
+		}
+		unknownVIP = source == sourceHuangdou && fresh.VIP == nil
+		engine.mu.Lock()
+		engine.catalogs[source] = mergeNativeCatalog(engine.catalogs[source], []nativeDrama{fresh})
+		for key, items := range engine.catalogs {
+			if !strings.HasPrefix(key, source+"|") {
+				continue
+			}
+			for index := range items {
+				if items[index].ID == fresh.ID {
+					items[index] = mergeNativeDrama(items[index], fresh)
+				}
+			}
+		}
+		err = engine.writeCatalogDiskLocked()
+		engine.mu.Unlock()
+		if err == nil {
+			err = metadataErr
+		}
+	}
+	done := completed.Add(1)
+	if err != nil && ctx.Err() == nil {
+		if source == sourceHuangguoVideo && isCatalogHTTPNotFound(err) {
+			failureMu.Lock()
+			unavailable.count++
+			failureMu.Unlock()
+		} else {
+			var persistence *nativePersistenceError
+			failureMu.Lock()
+			if !errors.As(err, &persistence) {
+				failure.count++
+				if failure.first == nil {
+					failure.first = err
+				}
+			}
+			failureMu.Unlock()
+		}
+	}
+	engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
+		record.Completed = int(done)
+		record.MetadataCursor = drama.ID
+		if err == nil {
+			if record.MetadataChecked == nil {
+				record.MetadataChecked = map[string]time.Time{}
+			}
+			record.MetadataChecked[drama.ID] = time.Now()
+			delete(record.MetadataRetryAt, drama.ID)
+			if unknownVIP {
+				if record.MetadataRetryAt == nil {
+					record.MetadataRetryAt = map[string]time.Time{}
+				}
+				record.MetadataRetryAt[drama.ID] = time.Now().Add(5 * time.Minute)
+			}
+		} else if ctx.Err() == nil {
+			if record.MetadataRetryAt == nil {
+				record.MetadataRetryAt = map[string]time.Time{}
+			}
+			retry := 5 * time.Minute
+			if strings.Contains(err.Error(), "404") {
+				retry = 24 * time.Hour
+			}
+			record.MetadataRetryAt[drama.ID] = time.Now().Add(retry)
+		}
+	})
 }

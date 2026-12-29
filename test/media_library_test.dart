@@ -402,4 +402,51 @@ void main() {
     skip: available ? false : 'requires ffmpeg and ffprobe',
     timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  test(
+    'finished public playback keeps decryption key for CENC downloads',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('真果鉴-key-');
+      SharedPreferences.setMockInitialValues({});
+      final store = LocalStore(await SharedPreferences.getInstance());
+      MediaLibrary? library;
+      try {
+        final file = File(path.join(directory.path, 'public.mp4'));
+        await file.writeAsBytes([1, 2, 3]);
+        final uri = Uri.file(file.path).toString();
+        const drama = Drama(
+          id: 'hongguo:1',
+          source: 'hongguo',
+          title: '合成 CENC',
+          episodes: 3,
+          cover: '',
+        );
+        final episode = Episode({'id': '3', 'currentEpisode': 3}, 3);
+        final job = DownloadJob(
+          id: 'job3',
+          drama: drama,
+          episode: episode,
+          state: 'completed',
+          publicUri: uri,
+          publicPath: uri,
+          publicBytes: 3,
+          created: 1,
+        );
+        final repository = FileRepository(directory.path, [
+          file.path,
+          file.path,
+          file.path,
+        ], [job]);
+        library = MediaLibrary(repository, store);
+        final plan = await library.localPlaybackPlan(drama, episode);
+        expect(plan, isNotNull);
+        expect(plan!.local, isTrue);
+        expect(plan.decryptionKey, '00112233445566778899aabbccddeeff');
+      } finally {
+        library?.dispose();
+        store.dispose();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 }

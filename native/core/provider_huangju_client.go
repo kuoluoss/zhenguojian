@@ -146,13 +146,12 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 	if background, _ := ctx.Value(backgroundCatalogKey{}).(bool); background {
 		timeout = 25 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	parent := ctx
 	address := client.base + route
 	if len(query) > 0 {
 		address += "?" + query.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(parent, method, address, bytes.NewReader(body))
 	if err != nil {
 		return huangjuAPIResponse{}, errors.New("无法创建黄剧请求")
 	}
@@ -169,12 +168,17 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 	}
 	d := client.downloader
 	if d.limiter != nil {
-		release, err := d.limiter.acquire(ctx, request)
+		release, err := d.limiter.acquire(parent, request)
 		if err != nil {
 			return huangjuAPIResponse{}, err
 		}
 		defer release()
 	}
+	// 超时从拿到发送许可后开始计时：限流器排队等待不算进本次请求的超时，
+	// 否则批量补齐资料时后段请求还没发出就会被 context.WithTimeout 判超时。
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer func() { cancel() }()
+	request = request.WithContext(ctx)
 	transport := *d.client
 	transport.Jar = nil
 	previousRedirect := transport.CheckRedirect
@@ -198,18 +202,19 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 	// 单次失败不代表站点不可用。这里做 3 次指数退避重试，
 	// 让「一次抖动」不至于让整轮更新或整页拉取失败。
 	if err != nil && ctx.Err() == nil {
-		for retry := 0; retry < 3; retry++ {
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Duration(retry+1) * time.Second):
+		entered := time.Now()
+		retried, retryErr, retryCancel := huangjuRetryTransient(parent, timeout, transport, request, err, cancel)
+		if retried == nil && retryCancel == nil {
+			return huangjuAPIResponse{}, errors.New("黄剧连接失败：已取消")
+		}
+		response, err, cancel = retried, retryErr, retryCancel
+		if err == nil && d.limiter != nil {
+			// 重试可能经过退避等待，补记一次节流起点，避免紧随其后的请求过于密集。
+			d.limiter.mu.Lock()
+			if gate := d.limiter.gates[sourceHuangju]; gate != nil && gate.lastStart.Before(entered) {
+				gate.lastStart = entered
 			}
-			if ctx.Err() != nil {
-				break
-			}
-			response, err = transport.Do(request.Clone(ctx))
-			if err == nil {
-				break
-			}
+			d.limiter.mu.Unlock()
 		}
 	}
 	if err != nil {
@@ -242,6 +247,31 @@ func (client *huangjuAPIClient) request(ctx context.Context, method, route strin
 		return huangjuAPIResponse{}, errors.New("黄剧返回的数据格式无效")
 	}
 	return huangjuAPIResponse{value: decoded, headers: response.Header.Clone()}, nil
+}
+
+// huangjuRetryTransient 针对瞬时失败做有限次退避重试；每次重试使用新的独立超时窗口，
+// 不复用已经耗尽的 context（否则重试请求会立即超时）。
+func huangjuRetryTransient(parent context.Context, timeout time.Duration, transport http.Client, request *http.Request, lastErr error, cancel context.CancelFunc) (*http.Response, error, context.CancelFunc) {
+	cancel()
+	err := lastErr
+	for retry := 0; retry < 2; retry++ {
+		select {
+		case <-parent.Done():
+			return nil, parent.Err(), nil
+		case <-time.After(time.Duration(retry+1) * time.Second):
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(parent, timeout)
+		response, err := transport.Do(request.Clone(attemptCtx))
+		if err == nil {
+			return response, nil, attemptCancel
+		}
+		if parent.Err() != nil {
+			attemptCancel()
+			return nil, parent.Err(), nil
+		}
+		attemptCancel()
+	}
+	return nil, err, func() {}
 }
 
 func huangjuPayload(value any) any {

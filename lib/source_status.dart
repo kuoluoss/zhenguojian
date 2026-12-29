@@ -56,6 +56,8 @@ class SourceStatus {
       total = intValue(json['total']),
       added = intValue(json['added']),
       error = json['error'] as String? ?? '',
+      notice = json['notice'] as String? ?? '',
+      accessError = json['accessError'] as String? ?? '',
       storageError = json['storageError'] as String? ?? '',
       startedAt = sourceTime(json['startedAt']),
       finishedAt = sourceTime(json['finishedAt']),
@@ -66,7 +68,7 @@ class SourceStatus {
             )
           : null;
 
-  final String source, operation, stage, error, storageError;
+  final String source, operation, stage, error, notice, accessError, storageError;
   final int count, page, completed, total, added, unknownVip;
   final bool hasMore, running;
   final DateTime? updatedAt, startedAt, finishedAt, retryAt;

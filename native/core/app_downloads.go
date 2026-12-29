@@ -593,6 +593,7 @@ func (manager *nativeDownloads) localPlan(drama string, index int) (nativePlan, 
 		}
 		return nativePlan{URL: address, Local: true, Quality: record.ActualQuality,
 			Qualities: []int{}, Headers: map[string]string{}, RouteCount: 1,
+			Key:   record.Key,
 			JobID: record.ID, PublicPath: record.PublicPath, PublicBytes: record.PublicBytes,
 			PublicFolder: record.PublicFolder, PublicFile: record.PublicFile, PublicURI: address}, true, nil
 	}

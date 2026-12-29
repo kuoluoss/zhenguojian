@@ -15,19 +15,21 @@
 
 | 版本 | 站源 | 当前版本 | 包名 | 下载 |
 | --- | --- | --- | --- | --- |
-| **真果鉴** | 全部 7 个站源（含蓝果） | `0.9.8+92` | `com.zhenguojian.app` | [zhenguojian-0.9.8+92-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **蓝果鉴** | 仅蓝果 | `0.9.5+87` | `com.languojian.app` | [languojian-0.9.5+87-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **红果鉴** | 仅红果 | `0.9.3+86` | `com.hongguojian.app` | [hongguojian-0.9.3+86-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **真果鉴** | 全部 7 个站源（含蓝果） | `0.9.9+93` | `com.zhenguojian.app` | [zhenguojian-0.9.9+93-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **蓝果鉴** | 仅蓝果 | `0.9.6+88` | `com.languojian.app` | [languojian-0.9.6+88-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **红果鉴** | 仅红果 | `0.9.4+87` | `com.hongguojian.app` | [hongguojian-0.9.4+87-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
 
 > 三个版本包名各自独立，**可以同时安装**；版本号各自独立（记在 `versions.json`），更新时按安装包文件名里的版本号判断，互不影响。
 
-## 这次更新（0.9.8）
+## 这次更新（0.9.9）
 
-- **修复红果播放偶尔失败**：接口限流时自动等待并重试，不再长时间报错
-- **蓝果源封面恢复**：列表和发现页正常显示封面，旧缓存自动补齐
-- **三版各自换了新图标**：真果鉴暖金、蓝果鉴澄蓝、红果鉴莓红
+- **站源更新更稳**：修复站源管理页黄果分组偶发整屏灰块（真果鉴）；遇到瞬时网络失败自动重试，更新不再轻易中断
+- **蓝果**：网络异常提示改为「建议开启 VPN 后重试」，并放宽蓝果后台请求超时
+- **黄果剧场 404 不再整源标红**：少量上游已下架剧集显示为“已完成”并给出中性提示，24 小时后自动重试（真果鉴）
+- **黄豆入口停用**：不再反复显示更新失败（真果鉴）
+- **红果下载成品修复**：修复红果加密下载成品在本地播放、合并、Emby 导出时可能失败的问题
 
-完整公告见 [v0.9.8 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.8)。
+完整公告见 [v0.9.9 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.9)。
 
 ## 下载与安装
 
@@ -43,7 +45,7 @@
 > ⚠️ **从旧版升级请注意签名变化**
 >
 > - **0.9.7 起改用正式发布证书签名**，旧版（≤0.9.0）不能覆盖安装：请先在旧版「设置与备份 → 导出备份」，卸载旧版，安装新版后再「恢复备份」。
-> - 从 0.9.7 及之后版本升级到 0.9.8，可直接覆盖安装，数据保留。
+> - 从 0.9.7 及之后版本升级到 0.9.9，可直接覆盖安装，数据保留。
 > - 旧版（`com.duanju.duanju_app`，≤0.9.0）升级到独立包名的新版，同样需要先导出备份、装好后恢复。
 
 ## 功能
@@ -149,7 +151,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 - **必须在纯英文路径下构建**（中文路径会导致工具链失败）；构建时不要设 HTTP 代理。
 - 产物在 `dist/android/`，`SHA256SUMS.txt` 为校验清单。
 - **版本号独立**：记在 `versions.json`（按包名 slug 分别记 `version` 与 `build`），构建时由脚本传 `--build-name` / `--build-number` 并注入 `APP_VERSION`；谁改了谁递增自己的号。
-- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.8+92-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
+- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.9+93-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
 - **图标**：三版各自独立，`android/app/src/main/res/mipmap-*/ic_launcher_{zhenguo,languo,hongguo}.png`，由 `build.gradle.kts` 按 `EDITION` 选择；替换图标只需更新这三组 PNG。
 - **签名**：正式发布密钥不入库，仅保存在发布者本地；仓库只提交源码，不含构建产物、签名文件与任何密钥。
 
@@ -169,6 +171,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
+| 0.9.9 | 2026-12-29 | 站源更新稳定性修复（灰框、瞬时重试、404 中性、蓝果提示/超时、黄豆停用）；红果下载成品本地播放/合并/Emby 导出修复（真果鉴 0.9.9+93 / 蓝果鉴 0.9.6+88 / 红果鉴 0.9.4+87） |
 | 0.9.8 | 2026-12-26 | 红果限流修复；蓝果封面修复；三版独立新图标（真果鉴 0.9.8+92 / 蓝果鉴 0.9.5+87 / 红果鉴 0.9.3+86） |
 | 0.9.7 | 2026-12-25 | 三版各自独立版本号与按版本号更新；恢复红果鉴；正式发布签名 |
 | 0.9.6 | 2026-12-24 | 恢复红果站源（CENC 流解密播放）；站源 6→7 |

@@ -34,6 +34,11 @@ func (d *Downloader) providerBaseURL(source string) string {
 		d.providerMu.Unlock()
 	case sourceHuangguoVideo:
 		configured, fallback = d.cfg.HuangguoVideoURL, huangguoVideoBaseURL
+		d.providerMu.Lock()
+		if preferred := d.providerHosts[sourceHuangguoVideo]; preferred != "" && configured == "" {
+			fallback = preferred
+		}
+		d.providerMu.Unlock()
 	case sourceHuangdou:
 		configured, fallback = d.cfg.HuangdouURL, huangdouBaseURL
 	case sourceHongguo:
@@ -57,7 +62,7 @@ func providerSourceForURL(raw string) string {
 	switch {
 	case host == "huangguoai.com" || host == "www.huangguoai.com" || isHuangguoAIMirrorHost(host):
 		return sourceHuangguoAI
-	case host == "huangguo.video" || host == "huangguoai.fit":
+	case host == "huangguo.video" || host == "huangguoai.fit" || host == "huangguoai.world":
 		return sourceHuangguoVideo
 	case host == "tideember.cc" || host == "xqjurgek.top":
 		return sourceHuangdou
@@ -75,7 +80,23 @@ func providerSourceForURL(raw string) string {
 
 func (d *Downloader) providerURLCandidates(raw string) []string {
 	source := providerSourceForURL(raw)
-	if source == "" || source == sourceHuangju {
+	if source == sourceHuangguoVideo {
+		// 黄果剧场经 301 跳到同站新域名，不是镜像：只保留一个候选（优先已记录的
+		// 重定向目标或显式配置），不能进入并行竞速——竞速路径的单请求超时只有 5 秒，
+		// 而详情页常需 15 秒以上。
+		parsed, _ := url.Parse(raw)
+		d.providerMu.Lock()
+		preferred := d.providerHosts[sourceHuangguoVideo]
+		d.providerMu.Unlock()
+		target := firstNonEmpty(d.cfg.HuangguoVideoURL, preferred)
+		if target != "" {
+			if rewritten := rehostProviderURL(parsed, target); rewritten != "" {
+				return []string{rewritten}
+			}
+		}
+		return []string{raw}
+	}
+	if source != sourceHuangguoAI {
 		return []string{raw}
 	}
 	parsed, _ := url.Parse(raw)

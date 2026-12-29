@@ -342,12 +342,9 @@ func NativeRequest(raw string) (result string) {
 			nativeState.Unlock()
 			if engine != nil && nativeSourceAvailable(source) {
 				engine.changeSourceRecord(source, func(record *nativeSourceRecord) {
-					record.Error = publicError(err).Error()
+					record.AccessError = publicError(err).Error()
 					if backoff != nil {
 						record.RetryAt = backoff.until
-					}
-					if !record.Running {
-						record.Stage, record.FinishedAt = "访问失败", time.Now()
 					}
 				})
 			}

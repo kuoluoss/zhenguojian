@@ -134,7 +134,7 @@ func languoNetworkHint(first, second error) string {
 		strings.Contains(lower, "network is unreachable") ||
 		strings.Contains(lower, "tls handshake timeout")
 	if networkIssue {
-		return "蓝果站点在当前网络下不可访问。该站需要代理或 VPN 才能连接，请在开启代理后重试。"
+		return "蓝果站点在当前网络下访问失败，建议开启 VPN 后重试。"
 	}
 	return "蓝果站点访问失败：" + text
 }
