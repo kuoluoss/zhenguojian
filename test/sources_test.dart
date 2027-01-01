@@ -76,15 +76,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final update = find.byKey(const ValueKey('update-huangdou'));
+      final update = find.byKey(const ValueKey('update-huangju'));
       await tester.tap(update);
       await tester.pump();
       await tester.tap(update);
-      expect(repository.operations, ['huangdou:update']);
+      expect(repository.operations, ['huangju:update']);
       expect(tester.widget<FilledButton>(update).onPressed, isNull);
       repository.pending!.complete(
         SourceStatus.fromJson({
-          'source': 'huangdou',
+          'source': 'huangju',
           'count': 3,
           'running': true,
           'stage': '查找新剧',
@@ -93,7 +93,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('停止').first);
       await tester.pumpAndSettle();
-      expect(repository.operations, ['huangdou:update', 'huangdou:cancel']);
+      expect(repository.operations, ['huangju:update', 'huangju:cancel']);
       expect(find.text('已停止'), findsOneWidget);
       expect(find.text('3 部'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -117,7 +117,7 @@ void main() {
           const LocalProfile(
             id: 'viewer',
             name: '只看黄豆',
-            sources: ['huangdou'],
+            sources: ['huangju'],
             download: false,
           ).toJson(),
         ]),
@@ -131,11 +131,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(repository.statusRequests, ['huangdou']);
-      expect(find.byKey(const ValueKey('source-huangdou')), findsOneWidget);
-      for (final source in SourceSite.knownValues.skip(1)) {
-        expect(find.byKey(ValueKey('source-${source.id}')), findsNothing);
-      }
+      expect(repository.statusRequests, ['huangju']);
+      expect(find.byKey(const ValueKey('source-huangju')), findsOneWidget);
+    for (final source in SourceSite.knownValues.where((source) => source.id != 'huangju')) {
+      expect(find.byKey(ValueKey('source-${source.id}')), findsNothing);
+    }
       await tester.pumpWidget(const SizedBox.shrink());
       store.dispose();
     },
@@ -149,7 +149,7 @@ void main() {
         final store = LocalStore(await SharedPreferences.getInstance());
         SourceStatus status(String state, {bool running = false}) =>
             SourceStatus.fromJson({
-              'source': 'huangdou',
+              'source': 'huangju',
               'count': 7,
               'operation': operation,
               'running': running,
@@ -169,7 +169,7 @@ void main() {
               },
             });
         final repository = SourceFixtureRepository()
-          ..statuses['huangdou'] = status('ok')
+          ..statuses['huangju'] = status('ok')
           ..pending = Completer<SourceStatus>();
         await tester.pumpWidget(
           MaterialApp(
@@ -177,29 +177,30 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final toggle = find.byKey(const ValueKey('health-toggle-huangdou'));
+        final toggle = find.byKey(const ValueKey('health-toggle-huangju'));
         final sample = find.text('检测剧集：合成检测剧集');
         expect(toggle, findsOneWidget);
         expect(sample, findsNothing);
         expect(find.byTooltip('复制诊断信息'), findsOneWidget);
 
         if (operation == 'check') {
-          await tester.tap(find.byKey(const ValueKey('check-huangdou')));
+          await tester.tap(find.byKey(const ValueKey('check-huangju')));
         } else {
-          await tester.tap(find.byTooltip('黄豆更多操作'));
+    await tester.tap(find.byTooltip('黄剧更多操作'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('仅检测目录'));
         }
         await tester.pump();
-        expect(repository.operations, ['huangdou:$operation']);
+        expect(repository.operations, ['huangju:$operation']);
         expect(sample, findsOneWidget);
-        await tester.ensureVisible(toggle);
-        await tester.tap(toggle);
+    await tester.ensureVisible(toggle);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(toggle);
         await tester.pump();
         expect(sample, findsNothing);
 
         final checking = status('checking', running: true);
-        repository.statuses['huangdou'] = checking;
+        repository.statuses['huangju'] = checking;
         repository.pending!.complete(checking);
         repository.pending = null;
         await tester.pump();
@@ -212,7 +213,7 @@ void main() {
         expect(repository.statusRequests.length, greaterThan(requests));
         expect(sample, findsNothing);
 
-        repository.statuses['huangdou'] = status(
+        repository.statuses['huangju'] = status(
           operation == 'check' ? 'ok' : 'catalogOnly',
         );
         await tester.pump(const Duration(seconds: 2));
@@ -251,8 +252,8 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final store = LocalStore(await SharedPreferences.getInstance());
       final repository = SourceFixtureRepository();
-      repository.statuses['huangdou'] = SourceStatus.fromJson({
-        'source': 'huangdou',
+      repository.statuses['huangju'] = SourceStatus.fromJson({
+        'source': 'huangju',
         'count': 7,
         'page': 3,
         'hasMore': true,
@@ -292,9 +293,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('检测未通过'), findsOneWidget);
       expect(find.textContaining('HTTP 403'), findsNothing);
-      final toggle = find.byKey(const ValueKey('health-toggle-huangdou'));
-      await tester.ensureVisible(toggle);
-      await tester.tap(toggle);
+      final toggle = find.byKey(const ValueKey('health-toggle-huangju'));
+    await tester.ensureVisible(toggle);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(find.textContaining('HTTP 403'), findsOneWidget);
       expect(find.textContaining('连接检测通过'), findsNothing);

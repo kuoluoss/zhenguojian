@@ -28,6 +28,10 @@ type nativeCatalogDisk struct {
 }
 
 func (engine *nativeEngine) loadCatalogCache() {
+	defer func() {
+		engine.loadCatalogStoreSnapshot()
+		engine.replayCatalogWAL()
+	}()
 	file, err := os.Open(filepath.Join(engine.directory, "catalogs.json"))
 	if err != nil {
 		return
@@ -235,7 +239,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	if base, _, categorized := strings.Cut(source, "|"); categorized {
 		engine.catalogs[base] = mergeNativeCatalog(engine.catalogs[base], items)
 	}
-	err := engine.writeCatalogDiskLocked()
+	err := engine.saveCatalogPageLocked(source, result)
 	result.saveError = err
 	if err != nil {
 		result.Warning = joinNativeWarnings(result.Warning, err.Error())
@@ -245,20 +249,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 }
 
 func (engine *nativeEngine) writeCatalogDiskLocked() error {
-	body, err := json.Marshal(nativeCatalogDisk{Version: 3, Catalogs: engine.catalogs, States: engine.catalogStates, Categories: engine.categoryOptions, HongguoApp: engine.hongguoCatalog, Recommendations: engine.recommendations})
-	if err == nil && len(body) > nativeCatalogMaxBytes {
-		err = errNativeCatalogLimit
-	}
-	if err == nil {
-		err = writeNativeCacheFile(filepath.Join(engine.directory, "catalogs.json"), body)
-	}
-	engine.catalogSaveError = nativeSaveError("剧库", err)
-	if err == nil {
-		engine.finishCatalogSaveLocked()
-	} else {
-		engine.markCatalogSavePendingLocked()
-	}
-	return engine.catalogSaveError
+	return engine.flushCatalogStoreLocked(true)
 }
 
 func writeNativeCacheFile(path string, data []byte) error {
@@ -297,7 +288,7 @@ func (engine *nativeEngine) saveDetailMetadata(drama nativeDrama) error {
 		}
 	}
 	if changed {
-		return engine.writeCatalogDiskLocked()
+		return engine.saveCatalogDetailLocked(drama)
 	}
 	return nil
 }

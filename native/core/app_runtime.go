@@ -164,42 +164,46 @@ type nativePlan struct {
 	PublicFolder    string            `json:"publicFolder,omitempty"`
 	PublicFile      string            `json:"publicFile,omitempty"`
 	PublicURI       string            `json:"publicUri,omitempty"`
+	NeedsTranscode  bool              `json:"needsTranscode,omitempty"`
 }
 
 type nativeEngine struct {
-	lanMu            sync.Mutex
-	lan              *nativeLANServer
-	settingsMu       sync.Mutex
-	settings         nativeResourceSettings
-	readMu           sync.Mutex
-	reads            map[string]nativeReadRequest
-	readCount        int
-	work             map[string]bool
-	downloads        *nativeDownloads
-	downloader       *Downloader
-	directory        string
-	mu               sync.Mutex
-	catalogs         map[string][]nativeDrama
-	catalogStates    map[string]nativeCatalogState
-	categoryOptions  map[string][]nativeCategory
-	catalogSaveError error
-	sourceSaveError  error
-	covers           *nativeCoverCache
-	stream           *nativeStreamServer
-	playbacks        map[string]nativePlaybackChoice
-	playbackMu       sync.Mutex
-	playbackSequence int64
-	playbackCancel   context.CancelFunc
-	sourceTasks      map[string]*nativeSourceTask
-	sourceRecords    map[string]nativeSourceRecord
-	hongguoCatalog   *hongguoCatalogState
-	recommendations  map[string]nativeRecommendationState
-	sourceCatalogMu  sync.Mutex
-	sourceCatalogs   map[string]chan struct{}
-	migrationMu      sync.Mutex
-	migrationDone    bool
-	migrationReclaim int64
-	migrationCount   int
+	lanMu               sync.Mutex
+	lan                 *nativeLANServer
+	settingsMu          sync.Mutex
+	settings            nativeResourceSettings
+	readMu              sync.Mutex
+	reads               map[string]nativeReadRequest
+	readCount           int
+	work                map[string]bool
+	downloads           *nativeDownloads
+	downloader          *Downloader
+	directory           string
+	mu                  sync.Mutex
+	catalogs            map[string][]nativeDrama
+	catalogStates       map[string]nativeCatalogState
+	categoryOptions     map[string][]nativeCategory
+	catalogSaveError    error
+	catalogWALPending   int
+	catalogWALLastFlush time.Time
+	catalogWALDirty     map[string]bool
+	sourceSaveError     error
+	covers              *nativeCoverCache
+	stream              *nativeStreamServer
+	playbacks           map[string]nativePlaybackChoice
+	playbackMu          sync.Mutex
+	playbackSequence    int64
+	playbackCancel      context.CancelFunc
+	sourceTasks         map[string]*nativeSourceTask
+	sourceRecords       map[string]nativeSourceRecord
+	hongguoCatalog      *hongguoCatalogState
+	recommendations     map[string]nativeRecommendationState
+	sourceCatalogMu     sync.Mutex
+	sourceCatalogs      map[string]chan struct{}
+	migrationMu         sync.Mutex
+	migrationDone       bool
+	migrationReclaim    int64
+	migrationCount      int
 }
 
 var nativeState struct {

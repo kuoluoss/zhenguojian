@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -111,7 +111,7 @@ class CatalogAutoUpdater extends ChangeNotifier {
   Future<void> runNow() async {
     if (!store.autoUpdateCatalog) return;
     if (!_valid || _running || !repository.supportsSourceManagement) return;
-    final sources = store.sources;
+    final sources = store.activeSources;
     if (sources.isEmpty) {
       _schedule(_interval);
       return;
@@ -198,3 +198,4 @@ class CatalogAutoUpdater extends ChangeNotifier {
     super.dispose();
   }
 }
+

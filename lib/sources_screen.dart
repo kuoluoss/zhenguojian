@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,7 +78,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final epoch = widget.store.profileEpoch;
     try {
       await Future.wait([
-        for (final source in widget.store.sources)
+        for (final source in widget.store.activeSources)
           (() async {
             final revision = _revisions[source.id] ?? 0;
             try {
@@ -150,7 +150,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   /// 同时用 `_autoUpdateSources` 标记"正在自动续批"，用于按钮禁用与文案。
   Future<void> _updateAll() async {
     if (_autoUpdating) return;
-    final sources = widget.store.sources.toList();
+    final sources = widget.store.activeSources.toList();
     if (sources.isEmpty) return;
     setState(() => _autoUpdating = true);
     try {
@@ -208,7 +208,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   /// 当前正在更新的站源数量，用于按钮上的进度提示。
-  int get _runningCount => widget.store.sources
+  int get _runningCount => widget.store.activeSources
       .where(
         (source) =>
             _pending.contains(source.id) ||
@@ -249,7 +249,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.store,
     builder: (context, _) {
-      final sources = widget.store.sources.toList()
+      final sources = widget.store.activeSources.toList()
         ..sort((a, b) {
           final aFirst = a.id == widget.initialSource ? 0 : 1;
           final bFirst = b.id == widget.initialSource ? 0 : 1;
@@ -628,3 +628,4 @@ class SourceDiagnosticsButton extends StatelessWidget {
     label: const Text('站源诊断'),
   );
 }
+

@@ -44,7 +44,7 @@ void main() {
     await store.setMultiSources(['huangdou', 'languo']);
     expect(store.activeSourceIds, {'huangdou', 'languo'});
     await store.setMultiSources(const []);
-    expect(store.activeSourceIds, {'huangdou'});
+    expect(store.activeSourceIds, {'hongguo'});
   });
 
   test('clearHistory only removes entries of the given sources', () async {

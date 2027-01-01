@@ -107,3 +107,15 @@ Iterable<String> apkFileNamesFromHtml(String html) {
     r'[A-Za-z0-9][A-Za-z0-9._+-]*\.apk',
   ).allMatches(normalized).map((match) => match.group(0)!);
 }
+
+List<({String name, String url})> updaterDownloadSources(
+  String apkUrl, {
+  String mirrorPrefix = 'https://gh-proxy.com/',
+  String backupPrefix = 'https://ghfast.top/',
+}) => [
+  (name: 'gh-proxy', url: '$mirrorPrefix$apkUrl'),
+  (name: 'ghfast', url: '$backupPrefix$apkUrl'),
+  (name: 'github', url: apkUrl),
+];
+
+List<String?> updaterTransports(String? proxy) => [null, ?proxy];

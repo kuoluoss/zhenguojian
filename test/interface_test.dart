@@ -85,7 +85,7 @@ void main() {
     },
   );
 
-  testWidgets('only Huangdou exposes and applies the persistent VIP filter', (
+testWidgets('removed Huangdou is not selectable and active sources expose no VIP filter', (
     tester,
   ) async {
     viewport(tester, const Size(390, 844));
@@ -131,15 +131,14 @@ void main() {
       }
       return;
     }
-    await select('黄豆');
-    expect(find.byTooltip('VIP：显示'), findsOneWidget);
-    await tester.tap(find.byTooltip('VIP：显示'));
-    await tester.pumpAndSettle();
-    expect(store.hideVip, isTrue);
-    await select('黄豆');
-    expect(find.text('会员合成剧'), findsNothing);
-    expect(find.byTooltip('VIP：隐藏'), findsOneWidget);
-  });
+  expect(
+    SourceGroup.fromSources(SourceSite.values).any((group) => group.id == 'huangdou'),
+    isFalse,
+  );
+  await tester.tap(find.byKey(const ValueKey('source-switch')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('source-sheet-huangdou')), findsNothing);
+});
 
   for (final layout in [
     (const Size(390, 844), 1.0, false),
@@ -154,7 +153,7 @@ void main() {
       final repository = InterfaceRepository();
       final store = await localStore();
       await store.setHideVip(false);
-      for (final drama in repository.dramas('huangdou')) {
+      for (final drama in repository.dramas('hongguo')) {
         await store.toggleFavorite(drama);
         await store.saveWatch(
           WatchEntry(

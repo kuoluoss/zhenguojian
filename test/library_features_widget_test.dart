@@ -19,6 +19,7 @@ void main() {
   Future<LocalStore> create() async {
     SharedPreferences.setMockInitialValues({});
     final store = LocalStore(await SharedPreferences.getInstance());
+    await store.setSource('huangju');
     addTearDown(store.dispose);
     return store;
   }
@@ -95,8 +96,8 @@ void main() {
       await store.setFollowStatus(second, FollowStatus.watching);
       await store.refreshDrama(
         const Drama(
-          id: 'huangdou:one',
-          source: 'huangdou',
+          id: 'huangju:one',
+          source: 'huangju',
           title: '合成一号',
           episodes: 5,
         ),
@@ -150,23 +151,23 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('catalog-refresh')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('catalog-refresh')));
-      expect(repository.starts, ['huangdou:update']);
-      repository.cachedPages['huangdou'] = CatalogPage(
+      expect(repository.starts, ['huangju:update']);
+      repository.cachedPages['huangju'] = CatalogPage(
         [
           const Drama(
-            id: 'huangdou:one',
-            source: 'huangdou',
+            id: 'huangju:one',
+            source: 'huangju',
             title: '合成一号',
             episodes: 5,
           ),
           second,
-          const Drama(id: 'huangdou:new', source: 'huangdou', title: '新发现的合成剧'),
+          const Drama(id: 'huangju:new', source: 'huangju', title: '新发现的合成剧'),
         ],
         fresh: false,
         page: 4,
         hasMore: true,
       );
-      repository.statuses['huangdou'] = repository.finished('huangdou');
+      repository.statuses['huangju'] = repository.finished('huangju');
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(milliseconds: 150));
       await tester.pumpAndSettle();

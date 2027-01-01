@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -140,7 +140,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// 打开剧类筛选弹窗（0.7.2，`XQ-0106`）。
   Future<void> _openFeedGenreSheet() async {
-    if (!widget.store.sources.any((site) => site.id == 'hongguo')) {
+    if (!widget.store.activeSources.any((site) => site.id == 'hongguo')) {
       return;
     }
     if (!_feedGenreEnabled) {
@@ -184,25 +184,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   List<SourceGroup> get _sourceGroups {
-    final groups = SourceGroup.fromSources(widget.store.sources);
+    final groups = SourceGroup.fromSources(widget.store.activeSources);
     return groups;
   }
 
   /// 多选模式下自定义的站源分组。
   SourceGroup? get _multiGroup {
     if (_multiSources.isEmpty) return null;
-    final sites = widget.store.sources
+    final sites = widget.store.activeSources
         .where((site) => _multiSources.contains(site.id))
         .toList();
     if (sites.isEmpty) return null;
     // 0.6.11 修复（用户反馈"仅选两个播放器也会提示切换到全部源"）：
     //
-    // 原先判据是 `sites.length == widget.store.sources.length` —— 只比**数量**。
+    // 原先判据是 `sites.length == widget.store.activeSources.length` —— 只比**数量**。
     // 但源是分组的（黄果视频 / 黄果 AI / 黄果旧版同属 `huangguo` 组），
     // 用户勾选「黄果」这一项就会一次选中 3 个站点；
     // 若当前可用源恰好也是 3 个，数量相等 → 误判为「全部站源」。
     // 正确判据必须是**选中的 id 集合 == 可用的 id 集合**，而不是数量相等。
-    final allIds = widget.store.sources.map((site) => site.id).toSet();
+    final allIds = widget.store.activeSources.map((site) => site.id).toSet();
     final pickedIds = sites.map((site) => site.id).toSet();
     final isAll = allIds.length == pickedIds.length &&
         allIds.containsAll(pickedIds);
@@ -377,7 +377,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// 现在改为**底部弹窗 + 勾选 + 确定/取消**：弹窗内随便勾，只有按「确定」
   /// 才写回并重载一次，中途可按「取消」或点遮罩放弃。
   Widget _sourceMenu() {
-    final enabled = widget.store.sources.isNotEmpty;
+    final enabled = widget.store.activeSources.isNotEmpty;
     return InkWell(
       key: const ValueKey('source-switch'),
       borderRadius: BorderRadius.circular(8),
@@ -410,7 +410,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // 当前已选中的 group id 集合：多选时取 `_multiSources`，单选时取当前源。
     final initial = <String>{
       if (_multiSources.isNotEmpty)
-        for (final site in widget.store.sources)
+        for (final site in widget.store.activeSources)
           if (_multiSources.contains(site.id)) site.groupId,
       if (_multiSources.isEmpty) _source.groupId,
     };
@@ -421,13 +421,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       builder: (sheetContext) => _SourcePickerSheet(
         groups: groups,
         initial: initial,
-        allSources: widget.store.sources,
+        allSources: widget.store.activeSources,
       ),
     );
     if (result == null || !mounted) return;
     // 「确定」：把勾选的分组展开成站点 id 列表后应用。
     final ids = <String>[
-      for (final site in widget.store.sources)
+      for (final site in widget.store.activeSources)
         if (result.contains(site.groupId)) site.id,
     ];
     if (ids.isEmpty) {
@@ -445,7 +445,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// - 1 个：等价单选，直接切到该源。
   /// - ≥2 个：多选聚合，`_multiSources` 生效。
   Future<void> _applyMultiSources(List<String> ids) async {
-    final available = widget.store.sources
+    final available = widget.store.activeSources
         .where((site) => ids.contains(site.id))
         .map((site) => site.id)
         .toList();
@@ -649,7 +649,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _multiSources = widget.store.multiSources;
     if (_allSources &&
         _multiSources.isEmpty &&
-        widget.store.sources.length > 1) {
+        widget.store.activeSources.length > 1) {
       // 旧版「全部站源」在单选模型下没有对应状态，但我们已恢复多选，
       // 这里保持多选语义：若历史配置是 allSources，不强制改写，交给用户再次选择。
     }
@@ -669,7 +669,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ..start();
     WidgetsBinding.instance.addPostFrameCallback((_) => _remindFinishedMigration());
     widget.repository.catalogUpdates.addListener(_metadataChanged);
-    if (widget.store.sources.isNotEmpty) {
+    if (widget.store.activeSources.isNotEmpty) {
       _load(useCache: true);
       _loadCategories();
     } else {
@@ -1151,7 +1151,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   IconButton(
                     key: const ValueKey('open-rankings'),
                     tooltip: '榜单',
-                    onPressed: widget.store.sources.isEmpty
+                    onPressed: widget.store.activeSources.isEmpty
                         ? null
                         : _openRankings,
                     icon: const Icon(Icons.leaderboard_outlined),
@@ -1189,7 +1189,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           (source) => _updater.busy(source.id),
                         ),
                     tooltip: '更新剧库',
-                    onPressed: widget.store.sources.isEmpty
+                    onPressed: widget.store.activeSources.isEmpty
                         ? null
                         : _refreshCatalog,
                   ),
@@ -1269,7 +1269,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       PopupMenuItem(
                         value: 'update',
                         enabled:
-                            widget.store.sources.isNotEmpty &&
+                            widget.store.activeSources.isNotEmpty &&
                             !_group.sources.any(
                               (source) => _updater.busy(source.id),
                             ),
@@ -1404,7 +1404,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         active: _tab == _feedIndex,
                       ),
                       // 发现页。
-                      widget.store.sources.isEmpty
+                      widget.store.activeSources.isEmpty
                           ? const StatusPanel(
                               title: '暂无可用站源',
                               message: '请联系管理员为当前用户开放站源。',
@@ -1670,7 +1670,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       title: '没有找到匹配的短剧',
                       message: _hideVip
                           ? '可以换个搜索词，或显示 VIP 内容。'
-                          : widget.store.sources.length > 1
+                          : widget.store.activeSources.length > 1
                           ? '可以换个搜索词或切换站源。'
                           : '可以换个搜索词，或刷新后重试。',
                       onRetry:
@@ -2093,3 +2093,4 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
     );
   }
 }
+

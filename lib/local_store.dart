@@ -114,6 +114,9 @@ class LocalStore extends ChangeNotifier {
   bool allowsSource(String source) =>
       !locked && SourceSite.isAvailable(source) && profile.allows(source);
   List<SourceSite> get sources =>
+      SourceSite.knownValues.where((site) => allowsSource(site.id)).toList();
+
+  List<SourceSite> get activeSources =>
       SourceSite.values.where((site) => allowsSource(site.id)).toList();
 
   void _loadLibrary() {
@@ -222,9 +225,9 @@ class LocalStore extends ChangeNotifier {
   String get source {
     if (locked) return '';
     final value = _string(_key('source')) ?? '';
-    return sources.any((site) => site.id == value)
+    return value.isNotEmpty && SourceSite.isAvailable(value)
         ? value
-        : sources.firstOrNull?.id ?? '';
+        : activeSources.firstOrNull?.id ?? sources.firstOrNull?.id ?? '';
   }
 
   /// 当前生效的站源集合：多选时取多选结果，否则取当前单一站源。

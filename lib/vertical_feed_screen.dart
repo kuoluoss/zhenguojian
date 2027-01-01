@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'core_bridge.dart';
+import 'vvc_transcode.dart';
 import 'detail_screen.dart';
 import 'follow_state.dart';
 import 'lan_controller.dart';
@@ -1462,6 +1463,8 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
   PlaybackPlan? _plan;
   String? _error;
   bool _loading = true;
+  bool _transcoding = false;
+  String? _transcodeNotice;
   bool _ready = false;
   bool _panelOpen = false;
   bool _controlsVisible = true;
@@ -2065,6 +2068,10 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       // 0.7.7 修复（真机反馈"流量+全屏自动切下一集纯黑、等很久不播"）：
       // `_loading` 卡死时（弱网下 `player.open()` 迟迟不返回）必须有自己的超时，
       // 否则既不恢复也不报错，用户只能一直看黑屏。
+      if (_transcoding) {
+        _loadTicks = 0;
+        return;
+      }
       if (_loading) {
         _loadTicks++;
         if (_loadTicks >= _loadTicksLimit && mounted && !_closed) {
@@ -2982,7 +2989,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       // 用 `localPlayback` 取已下载的本地文件，而不是拉在线流。
       // 两者返回的都是 `PlaybackPlan`，后续处理完全一致
       // （`plan.local` 为 true 时下面会走 file/crypto/data 协议白名单）。
-      final plan =
+      var plan =
           prepared ??
           (widget.localOnly
               ? await _resolveLocal(detail, index)
@@ -2998,6 +3005,37 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       }
       if (plan.url.isEmpty) {
         throw AppFailure(widget.localOnly ? '本地视频不可用，请重新下载。' : '站源未返回播放地址，请重试');
+      }
+      if (plan.needsTranscode) {
+        setState(() {
+          _transcoding = true;
+          _transcodeNotice = '正在转换视频（VVC），首次播放需要稍候…';
+        });
+        try {
+          final episode = detail.episodes[index];
+          final cacheKey = '${detail.drama.sourceId}_${episode.id}_${plan.quality}';
+          final localPath = await VvcTranscodeService.ensureLocal(
+            plan,
+            cacheKey,
+            onStage: (stage) {
+              if (mounted && !_closed && generation == _generation) {
+                setState(() => _transcodeNotice = stage);
+              }
+            },
+          );
+          if (_closed || generation != _generation || !_attemptAlive(player)) {
+            return;
+          }
+          plan = localTranscodedPlan(plan, localPath);
+        } finally {
+          if (mounted) {
+            setState(() {
+              _transcoding = false;
+              _transcodeNotice = null;
+            });
+          }
+        }
+        if (!_attemptAlive(player)) return;
       }
       // 与现有播放器保持一致：设置协议白名单、解密密钥与重试参数。
       // 所有原生调用串行执行（0.3.1），避免并发打断导致卡顿。
@@ -4264,8 +4302,11 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
                                 _ready &&
                                 _error == null &&
                                 !_hasVideoFrame)))
-                      const IgnorePointer(
-                        child: LoadingHint(message: '正在加载视频…', dark: true),
+                      IgnorePointer(
+                        child: LoadingHint(
+                          message: _transcodeNotice ?? '正在加载视频…',
+                          dark: true,
+                        ),
                       )
                     else if (_error != null)
                       Center(
@@ -4736,8 +4777,11 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
                 // 0.7.13：改为判断"是否出过画面"，不再看 `width <= 0`
                 // （部分流始终不报宽高，会让提示在正常播放时一直挂着）。
                 (!_userPaused && _ready && _error == null && !_hasVideoFrame)))
-          const IgnorePointer(
-            child: LoadingHint(message: '正在加载视频…', dark: true),
+          IgnorePointer(
+            child: LoadingHint(
+              message: _transcodeNotice ?? '正在加载视频…',
+              dark: true,
+            ),
           )
         else if (_error != null)
           Center(

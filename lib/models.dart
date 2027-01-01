@@ -24,21 +24,34 @@ class SourceSite {
 
   static const hongguo = SourceSite('hongguo', '红果', '短剧 · 漫剧 · AI 剧');
   static const languo = SourceSite('languo', '蓝果', '男同短剧 · GV');
+  static const huangju = SourceSite('huangju', '黄剧', '热门 · 最新 · 分类短剧');
+  static const huangguoVideo = SourceSite('huangguo-video', '黄果剧场', '视频剧集');
+  static const huangguoAi = SourceSite('huangguoai', '黄果 AI', 'AI 短剧');
+  static const cloudfront = SourceSite('cloudfront', '黄果旧版', '旧 API 剧库');
+  // 黄豆暂不启用（上游入口异常）；knownValues 保留以兼容旧数据，后续可恢复。
+  static const activeValues = [
+    hongguo,
+    huangju,
+    huangguoVideo,
+    huangguoAi,
+    cloudfront,
+    languo,
+  ];
   static const knownValues = [
     SourceSite('huangdou', '黄豆', '已停用 · 上游入口不可用'),
-    SourceSite('huangju', '黄剧', '热门 · 最新 · 分类短剧'),
-    SourceSite('huangguo-video', '黄果剧场', '视频剧集'),
-    SourceSite('huangguoai', '黄果 AI', 'AI 短剧'),
-    SourceSite('cloudfront', '黄果旧版', '旧 API 剧库'),
+    huangju,
+    huangguoVideo,
+    huangguoAi,
+    cloudfront,
     hongguo,
     languo,
   ];
   static const values = allSourcesEnabled
-      ? knownValues
+      ? activeValues
       : languoOnlyEnabled
       ? [languo]
       : [hongguo];
-  static bool isAvailable(String id) => values.any((site) => site.id == id);
+  static bool isAvailable(String id) => knownValues.any((site) => site.id == id);
   static SourceSite byId(String id) =>
       knownValues.firstWhere((site) => site.id == id, orElse: () => hongguo);
 }
@@ -273,6 +286,7 @@ class PlaybackPlan {
     this.publicUri = '',
     this.publicFolder = '',
     this.publicFile = '',
+    this.needsTranscode = false,
   });
   final String url;
   final Map<String, String> headers;
@@ -291,6 +305,7 @@ class PlaybackPlan {
   final String publicUri;
   final String publicFolder;
   final String publicFile;
+  final bool needsTranscode;
   bool get hasAlternative => session.isNotEmpty && routeIndex + 1 < routeCount;
   factory PlaybackPlan.fromJson(Map<String, dynamic> json) => PlaybackPlan(
     url: json['url'] as String? ?? '',
@@ -301,6 +316,7 @@ class PlaybackPlan {
     publicUri: json['publicUri'] as String? ?? '',
     publicFolder: json['publicFolder'] as String? ?? '',
     publicFile: json['publicFile'] as String? ?? '',
+    needsTranscode: json['needsTranscode'] == true,
     headers: (json['headers'] as Map? ?? {}).map(
       (key, value) => MapEntry(key.toString(), value.toString()),
     ),
@@ -315,8 +331,18 @@ class PlaybackPlan {
     routeCount: intValue(json['routeCount']) > 0
         ? intValue(json['routeCount'])
         : 1,
-  );
+);
 }
+
+PlaybackPlan localTranscodedPlan(PlaybackPlan source, String path) => PlaybackPlan(
+  url: path,
+  quality: source.quality,
+  qualities: source.qualities,
+  session: source.session,
+  routeIndex: source.routeIndex,
+  routeCount: source.routeCount,
+  local: true,
+);
 
 class WatchEntry {
   WatchEntry({

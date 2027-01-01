@@ -170,49 +170,47 @@ class AppUpdater {
     await showUpdateDialog(context, release);
   }
 
-  /// 查询可用更新。失败返回 null（调用方静默处理）。
-  ///
-  /// 三个版本各自版本号不同、可以同批发在同一个 Release 里：更新判断只看
-  /// **本版 slug 的附件名**（`<slug>-<主>.<次>.<修>+<构建号>-arm64-v8a.apk`），
-  /// 在最近的 Release 里取版本最大的一个。不再依赖仓库全局的 `/releases/latest`。
-  ///
-  /// 路径顺序：
-  /// 1. Atom 订阅源（不占 API 额度）+ `expanded_assets/<tag>` 取附件名；
-  /// 2. Release 列表 API 直连（走系统代理）；
-  /// 3. API 代理兜底（`gh-proxy.com`，走系统代理）。
+  static const _checkTimeout = Duration(seconds: 6);
+  static const _atomTimeout = Duration(seconds: 10);
+
   static Future<AppRelease?> _fetchLatestRelease() async {
     lastFailureReason = '';
     lastCheckSucceeded = false;
-    // 读取系统代理（Android：`ConnectivityManager.defaultProxy`）。
-    //
-    // Dart 的 `HttpClient` **不会自动读取系统代理**：它只认 `findProxy` 或
-    // `HTTP_PROXY` 环境变量。而 VPN（Clash 等）在 Android 上设置的是系统代理，
-    // `HttpClient` 看不见 → 直连 `api.github.com` 超时 → 表现为"检测不到更新"。
-    // 这正是 WT-0028 记录的问题（用户 2026-10-11 曾决定暂缓，2026-10-13 恢复处理）。
     final proxy = await _systemProxy();
+    debugPrint('[app_update] system proxy: ${proxy ?? 'none'}');
+    final transports = updaterTransports(proxy);
 
-    // 第 1 路：Atom 订阅源（不占 API 额度，优先）。
-    final atom = await _fetchFromAtom(proxy);
-    if (atom != null) return atom;
-
-    // Atom 只有最近约 10 条，找不到本版附件（可能本版好久没发）时，
-    // 继续走 API 的 30 条列表；API 成功但也没有本版附件才算“已是最新”。
-    // 第 2、3 路：Release 列表 API（直连 + 代理兜底）。
-    var rateLimited = false;
-    for (final candidate in _apiCandidates(proxy)) {
-      final result = await _fetchFromApiList(candidate.url, candidate.proxy);
-      if (result != null) return result;
-      if (lastCheckSucceeded) return null;
-      if (_lastStatus == 403) rateLimited = true;
+    final checks = <Future<_UpdateCheck>>[];
+    for (final transport in transports) {
+      checks.add(_checkAtom(transport));
+      checks.add(_checkApi(_apiReleasesUrl, transport));
+      checks.add(_checkApi('$_apiProxyPrefix$_apiReleasesUrl', transport));
     }
-    if (rateLimited) {
-      lastFailureReason = 'GitHub 访问受限（该网络出口请求过多），请稍后重试或关闭 VPN 再试';
+
+    final completer = Completer<_UpdateCheck>();
+    var pending = checks.length;
+    var anyRateLimited = false;
+    for (final check in checks) {
+      check.then((result) {
+        pending--;
+        anyRateLimited = anyRateLimited || result.rateLimited;
+        if (result.release != null || result.listOk) {
+          if (!completer.isCompleted) completer.complete(result);
+        } else if (pending == 0 && !completer.isCompleted) {
+          completer.complete(_UpdateCheck(rateLimited: anyRateLimited));
+        }
+      });
+    }
+    final result = await completer.future;
+    if (result.release != null || result.listOk) {
+      lastCheckSucceeded = true;
+      return result.release;
+    }
+    if (result.rateLimited) {
+      lastFailureReason = '更新检查失败：网络或 GitHub 访问受限，请切换网络后重试';
     }
     return null;
   }
-
-  /// 上一次请求的 HTTP 状态码（0 表示未取到响应）。
-  static int _lastStatus = 0;
 
   static String _expandedAssetsUrl(String tag) =>
       'https://github.com/$_owner/$_repo/releases/expanded_assets/${Uri.encodeComponent(tag)}';
@@ -220,25 +218,35 @@ class AppUpdater {
   static String _apkDownloadUrl(String tag, String name) =>
       'https://github.com/$_owner/$_repo/releases/download/${Uri.encodeComponent(tag)}/$name';
 
-  /// 从 Atom 订阅源扫描最近的 Release：逐个取附件页，找到本版最新的安装包。
-  static Future<AppRelease?> _fetchFromAtom(String? proxy) async {
-    final body = await _get(_atomUrl, proxy);
-    if (body == null) return null;
-    final entries = _parseAtomEntries(body);
-    for (final entry in entries) {
-      final html = await _get(_expandedAssetsUrl(entry.tag), proxy);
-      if (html == null) continue;
-      final asset = pickNewestAsset(appSlug, apkFileNamesFromHtml(html));
-      if (asset == null) continue;
-      return AppRelease(
-        version: asset.version,
-        tag: entry.tag,
-        apkName: asset.fileName,
-        apkUrl: _apkDownloadUrl(entry.tag, asset.fileName),
-        notes: entry.notes,
-      );
+  static Future<_UpdateCheck> _checkAtom(String? proxy) async {
+    try {
+      final atom = await _getResult(_atomUrl, proxy).timeout(_atomTimeout);
+      final body = atom.body;
+      if (body == null) return const _UpdateCheck();
+      final entries = _parseAtomEntries(body);
+      for (final entry in entries) {
+        final page = await _getResult(_expandedAssetsUrl(entry.tag), proxy);
+        final html = page.body;
+        if (html == null) continue;
+        final asset = pickNewestAsset(appSlug, apkFileNamesFromHtml(html));
+        if (asset == null) continue;
+        debugPrint(
+          '[app_update] check ok atom/${proxy == null ? 'direct' : 'proxy'}',
+        );
+        return _UpdateCheck(
+          release: AppRelease(
+            version: asset.version,
+            tag: entry.tag,
+            apkName: asset.fileName,
+            apkUrl: _apkDownloadUrl(entry.tag, asset.fileName),
+            notes: entry.notes,
+          ),
+        );
+      }
+    } catch (_) {
+      // 单路失败不影响其它检查通道。
     }
-    return null;
+    return const _UpdateCheck();
   }
 
   /// 解析 Atom 条目：tag + 更新日志正文。顺序即 Release 由新到旧。
@@ -260,16 +268,15 @@ class AppUpdater {
   }
 
   /// Release 列表 API：一次返回最近若干 Release 的 tag、附件与日志。
-  static Future<AppRelease?> _fetchFromApiList(
-    String url,
-    String? proxy,
-  ) async {
+  static Future<_UpdateCheck> _checkApi(String url, String? proxy) async {
     try {
-      final body = await _get(url, proxy);
-      if (body == null) return null;
+      final response = await _getResult(url, proxy);
+      final body = response.body;
+      if (body == null) {
+        return _UpdateCheck(rateLimited: response.status == 403);
+      }
       final json = jsonDecode(body);
-      if (json is! List) return null;
-      lastCheckSucceeded = true;
+      if (json is! List) return const _UpdateCheck();
       AppRelease? best;
       for (final item in json) {
         if (item is! Map) continue;
@@ -302,9 +309,12 @@ class AppUpdater {
           best = release;
         }
       }
-      return best;
+      debugPrint(
+        '[app_update] check ok api/${proxy == null ? 'direct' : 'proxy'}',
+      );
+      return _UpdateCheck(release: best, listOk: true);
     } catch (_) {
-      return null;
+      return const _UpdateCheck();
     }
   }
 
@@ -367,18 +377,6 @@ class AppUpdater {
     return out.join('\n').trim();
   }
 
-  /// 更新检查候选地址（Atom 订阅源失败后才走）。
-  ///
-  /// 顺序策略：**系统代理存在时优先走代理**（VPN 下直连 GitHub 通常不通），
-  /// 其次走 API 代理兜底；无代理时直连优先，保持原有行为不变。
-  ///
-  /// 0.5.1：兜底由 `ghfast.top` 改为 `gh-proxy.com`——前者**不支持 API**
-  /// （对 `api.github.com` 返回 403 `Invalid input.`），旧兜底形同虚设。
-  static List<({String url, String? proxy})> _apiCandidates(String? proxy) => [
-    (url: _apiReleasesUrl, proxy: proxy),
-    (url: '$_apiProxyPrefix$_apiReleasesUrl', proxy: proxy),
-  ];
-
   /// 读取系统代理，返回 PAC 形式的 `PROXY host:port`；无代理或失败返回 null。
   static Future<String?> _systemProxy() async {
     if (!_supported) return null;
@@ -409,31 +407,33 @@ class AppUpdater {
     client.findProxy = (_) => proxy;
   }
 
-  /// 简单的 HTTP GET，返回正文；任何失败均返回 null。
-  ///
-  /// 0.2.27：连接/响应超时放宽（8s/12s → 10s/20s），
-  /// 兼顾 VPN/弱网环境；但仍远低于用户的等待上限。
-  /// 0.4.1：支持走系统代理（见 [_systemProxy]），修复 WT-0028。
-  static Future<String?> _get(String url, [String? proxy]) async {
+  static Future<({String? body, int status})> _getResult(
+    String url,
+    String? proxy,
+  ) async {
     final client = HttpClient();
     _applyProxy(client, proxy);
-    client.connectionTimeout = const Duration(seconds: 10);
+    client.connectionTimeout = const Duration(seconds: 5);
     try {
-      final request = await client.getUrl(Uri.parse(url));
+      final request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(_checkTimeout);
       request.headers.set(HttpHeaders.userAgentHeader, 'zhenguojian-updater');
       request.headers.set(
         HttpHeaders.acceptHeader,
         'application/vnd.github+json',
       );
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      // 0.5.1：记录状态码，供调用方识别 403 限流。
-      _lastStatus = response.statusCode;
-      if (response.statusCode != 200) return null;
-      return await response.transform(utf8.decoder).join();
+      final response = await request.close().timeout(_checkTimeout);
+      if (response.statusCode != 200) {
+        return (body: null, status: response.statusCode);
+      }
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_checkTimeout);
+      return (body: body, status: response.statusCode);
     } catch (_) {
-      return null;
+      return (body: null, status: 0);
     } finally {
       client.close(force: true);
     }
@@ -588,22 +588,30 @@ class AppUpdater {
       '${directory.path}/zhenguojian-update-${release.apkName}',
     );
 
-    // 下载同样需要走系统代理：否则 VPN 下会出现"能检测到更新、却下载不动"。
-    // 0.5.1：`ghfast.top` 对**文件下载**可用（实测 200），故仍作下载兜底；
-    // 再补一路 `gh-proxy.com`（同样支持文件下载），提高 VPN 下的成功率。
     final proxy = await _systemProxy();
-    for (final url in [
+    debugPrint('[app_update] system proxy: ${proxy ?? 'none'}');
+    final transports = updaterTransports(proxy);
+    for (final source in updaterDownloadSources(
       release.apkUrl,
-      '$_mirrorPrefix${release.apkUrl}',
-      '$_apiProxyPrefix${release.apkUrl}',
-    ]) {
-      final ok = await _downloadFrom(
-        url,
-        target,
-        onProgress: onProgress,
-        proxy: proxy,
-      );
-      if (ok) return target;
+      mirrorPrefix: _apiProxyPrefix,
+      backupPrefix: _mirrorPrefix,
+    )) {
+      for (final transport in transports) {
+        final started = DateTime.now();
+        final ok = await _downloadFrom(
+          source.url,
+          target,
+          onProgress: onProgress,
+          proxy: transport,
+        );
+        final milliseconds = DateTime.now().difference(started).inMilliseconds;
+        debugPrint(
+          '[app_update] download ${source.name}/'
+          '${transport == null ? 'direct' : 'proxy'}: '
+          '${ok ? 'ok' : 'fail'} ${milliseconds}ms',
+        );
+        if (ok) return target;
+      }
     }
     return null;
   }
@@ -616,20 +624,26 @@ class AppUpdater {
   }) async {
     final client = HttpClient();
     _applyProxy(client, proxy);
-    client.connectionTimeout = const Duration(seconds: 10);
+    client.connectionTimeout = const Duration(seconds: 5);
+    var succeeded = false;
     try {
-      var request = await client.getUrl(Uri.parse(url));
+      if (onProgress != null) onProgress(null);
+      var request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 7));
       request.headers.set(HttpHeaders.userAgentHeader, 'zhenguojian-updater');
-      var response = await request.close().timeout(const Duration(seconds: 15));
+      var response = await request.close().timeout(const Duration(seconds: 7));
 
       // GitHub Releases 会 302 到对象存储，镜像站点通常直接返回。
       var redirects = 0;
       while (response.isRedirect && redirects < 5) {
         final location = response.headers.value(HttpHeaders.locationHeader);
         if (location == null) break;
-        request = await client.getUrl(Uri.parse(location));
+        request = await client
+            .getUrl(Uri.parse(location))
+            .timeout(const Duration(seconds: 7));
         request.headers.set(HttpHeaders.userAgentHeader, 'zhenguojian-updater');
-        response = await request.close().timeout(const Duration(seconds: 15));
+        response = await request.close().timeout(const Duration(seconds: 7));
         redirects++;
       }
 
@@ -638,28 +652,42 @@ class AppUpdater {
       final total = response.contentLength;
       var received = 0;
       final sink = target.openWrite();
-      await for (final chunk in response) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (onProgress != null && total > 0) {
-          onProgress(received / total);
+      try {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 8),
+        )) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (onProgress != null && total > 0) {
+            onProgress(received / total);
+          }
         }
+      } finally {
+        await sink.close();
       }
-      await sink.close();
 
       // 基本校验：APK 必须是有效 ZIP（PK 开头），避免把错误页当成安装包。
       if (target.lengthSync() < 1024 * 1024) return false;
+      if (total > 0 && received != total) return false;
       final raf = target.openSync();
       final header = raf.readSync(2);
       raf.closeSync();
       if (header.length < 2 || header[0] != 0x50 || header[1] != 0x4B) {
         return false;
       }
+      succeeded = true;
       return true;
     } catch (_) {
       return false;
     } finally {
       client.close(force: true);
+      if (!succeeded) {
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {
+          // 清理失败不影响下一次尝试的覆盖写入。
+        }
+      }
     }
   }
 
@@ -740,4 +768,16 @@ class AppRelease {
 
   /// 与当前版本比较，是否更新（主.次.修 优先，其次构建号）。
   bool isNewerThan(AppVersion current) => version > current;
+}
+
+class _UpdateCheck {
+  const _UpdateCheck({
+    this.release,
+    this.listOk = false,
+    this.rateLimited = false,
+  });
+
+  final AppRelease? release;
+  final bool listOk;
+  final bool rateLimited;
 }

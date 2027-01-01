@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:duanju_app/app_build.dart';
 import 'package:duanju_app/core_bridge.dart';
@@ -21,7 +21,7 @@ void main() {
   testWidgets(
     'edition branding and restored source match the compiled catalog',
     (tester) async {
-      SharedPreferences.setMockInitialValues({'source': 'huangdou'});
+      SharedPreferences.setMockInitialValues({'source': 'huangju'});
       final store = LocalStore(await SharedPreferences.getInstance());
       final repository = FixtureRepository();
       await tester.pumpWidget(DuanjuApp(repository: repository, store: store, initialTab: 1, feedPlayerFactory: feedPlayerFactoryForTest, feedVideoBuilder: feedVideoBuilderForTest));
@@ -29,9 +29,10 @@ void main() {
       expect(appName, allSourcesEnabled ? '真果鉴' : '蓝果鉴');
       expect(appSlug, allSourcesEnabled ? 'zhenguojian' : 'languojian');
       expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).title, appName);
-      expect(repository.requests, [allSourcesEnabled ? 'huangdou' : 'languo']);
+      expect(repository.requests, [allSourcesEnabled ? 'huangju' : 'languo']);
       expect(store.sources.length, allSourcesEnabled ? 7 : 1);
-      expect(store.preferences.getString('source'), 'huangdou');
+    expect(store.activeSources.length, allSourcesEnabled ? 6 : 1);
+      expect(store.preferences.getString('source'), 'huangju');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       store.dispose();
@@ -52,7 +53,7 @@ void main() {
           ).toJson(),
       ];
       SharedPreferences.setMockInitialValues({
-        'source': 'huangdou',
+        'source': 'huangju',
         'favorites': jsonEncode([red.toJson(), other.toJson()]),
         'history': jsonEncode(history),
       });
@@ -68,7 +69,7 @@ void main() {
       expect((library['favorites'] as List).single['id'], other.id);
       expect(library['history'], hasLength(2));
       await store.importBackup(backup);
-      expect(store.preferences.getString('source'), 'huangdou');
+      expect(store.preferences.getString('source'), 'huangju');
       expect(store.history, hasLength(2));
       expect(store.favorites.single.id, other.id);
       store.dispose();
@@ -90,21 +91,21 @@ void main() {
           const LocalProfile(
             id: 'viewer',
             name: '已有用户',
-            sources: ['huangdou'],
+            sources: ['huangju'],
             download: false,
           ).toJson(),
         ]),
         'activeProfile': 'viewer',
-        'profile.viewer.source': 'huangdou',
+        'profile.viewer.source': 'huangju',
       });
       final store = LocalStore(await SharedPreferences.getInstance());
       expect(store.profile.id, 'viewer');
       expect(store.profile.admin, isFalse);
-      expect(store.profile.sources, ['huangdou']);
+      expect(store.profile.sources, ['huangju']);
       expect(store.canDownload, isFalse);
-      expect(store.source, allSourcesEnabled ? 'huangdou' : '');
-      expect(store.allowsSource('huangdou'), allSourcesEnabled);
-      expect(store.allowsSource('huangdou'), allSourcesEnabled);
+      expect(store.source, allSourcesEnabled ? 'huangju' : '');
+      expect(store.allowsSource('huangju'), allSourcesEnabled);
+      expect(store.allowsSource('huangju'), allSourcesEnabled);
       store.dispose();
     },
   );
@@ -152,3 +153,4 @@ void main() {
     },
   );
 }
+

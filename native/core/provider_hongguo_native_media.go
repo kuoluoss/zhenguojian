@@ -199,18 +199,17 @@ func selectHongguoAppMedia(model map[string]any) (providerMedia, error) {
 		score int
 	}
 	var choices []scoredMedia
+	var transcodeChoices []scoredMedia
 	for _, row := range variants {
 		variant, _ := row.(map[string]any)
 		meta := nestedMap(variant, "video_meta")
 		codec := strings.ToLower(mapString(meta, "codec_type"))
-		if codec == "bytevc2" || strings.Contains(strings.ToLower(mapString(variant, "gear_des_key")), "bytevc2") {
-			continue
-		}
+		transcode := codec == "bytevc2" || strings.Contains(strings.ToLower(mapString(variant, "gear_des_key")), "bytevc2")
 		addresses := hongguoMediaAddresses(variant)
 		if len(addresses) == 0 {
 			continue
 		}
-		media := providerMedia{Referer: "https://novel.snssdk.com/", Duration: time.Duration(duration * float64(time.Second))}
+		media := providerMedia{Referer: "https://novel.snssdk.com/", Duration: time.Duration(duration * float64(time.Second)), Transcode: transcode}
 		encryption := nestedMap(variant, "encrypt_info")
 		spade := mapString(encryption, "spade_a")
 		if spade != "" || encryption["encrypt"] == true || mapString(encryption, "encryption_method") == "cenc-aes-ctr" {
@@ -234,13 +233,31 @@ func selectHongguoAppMedia(model map[string]any) (providerMedia, error) {
 		}
 		for _, address := range addresses {
 			media.URL = address
-			choices = append(choices, scoredMedia{media: media, score: quality})
+			if transcode {
+				transcodeChoices = append(transcodeChoices, scoredMedia{media: media, score: quality})
+			} else {
+				choices = append(choices, scoredMedia{media: media, score: quality})
+			}
 		}
 	}
 	if len(choices) > 0 {
 		sort.SliceStable(choices, func(i, j int) bool { return choices[i].score > choices[j].score })
 		selected := choices[0].media
 		for _, choice := range choices {
+			selected.Variants = append(selected.Variants, choice.media)
+		}
+		return selected, nil
+	}
+	if len(transcodeChoices) > 0 {
+		sort.SliceStable(transcodeChoices, func(i, j int) bool { return transcodeChoices[i].score > transcodeChoices[j].score })
+		selected := transcodeChoices[0].media
+		for _, choice := range transcodeChoices {
+			if choice.media.Quality > 0 && choice.media.Quality <= 720 {
+				selected = choice.media
+				break
+			}
+		}
+		for _, choice := range transcodeChoices {
 			selected.Variants = append(selected.Variants, choice.media)
 		}
 		return selected, nil

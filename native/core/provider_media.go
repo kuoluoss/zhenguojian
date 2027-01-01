@@ -19,6 +19,7 @@ type providerMedia struct {
 	CENCKey     []byte
 	Quality     int
 	Variants    []providerMedia
+	Transcode   bool
 }
 
 func (d *Downloader) providerBaseURL(source string) string {

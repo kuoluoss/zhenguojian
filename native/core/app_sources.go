@@ -333,6 +333,9 @@ func (engine *nativeEngine) runSourceTask(ctx context.Context, source, operation
 		task.cancel()
 		engine.mu.Lock()
 		defer engine.mu.Unlock()
+		if flushErr := engine.flushCatalogPendingLocked(); flushErr != nil && err == nil {
+			err = flushErr
+		}
 		delete(engine.sourceTasks, source)
 		record := engine.sourceRecords[source]
 		record.Running, record.FinishedAt = false, time.Now()
@@ -773,7 +776,7 @@ func (engine *nativeEngine) processMetadataDrama(ctx context.Context, source str
 				}
 			}
 		}
-		err = engine.writeCatalogDiskLocked()
+		err = engine.saveCatalogMetadataLocked(source, fresh)
 		engine.mu.Unlock()
 		if err == nil {
 			err = metadataErr
