@@ -217,10 +217,10 @@ func (engine *nativeEngine) maybeCheckpointCatalogLocked() error {
 }
 
 // saveCatalogPageLocked 供 saveCatalogCache 调用：更新内存后先 WAL、再按阈值快照。
-func (engine *nativeEngine) saveCatalogPageLocked(source string, result *nativeCatalogResult) error {
+func (engine *nativeEngine) saveCatalogPageLocked(source string, result *nativeCatalogResult, walItems []nativeDrama) error {
 	engine.markCatalogDirtyLocked(source)
 	includeHongguo := source == sourceHongguo
-	if err := engine.appendCatalogWALRecordLocked(source, result.Items, includeHongguo); err != nil {
+	if err := engine.appendCatalogWALRecordLocked(source, walItems, includeHongguo); err != nil {
 		return engine.failCatalogWriteLocked(err)
 	}
 	engine.catalogWALPending++

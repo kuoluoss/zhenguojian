@@ -15,21 +15,20 @@
 
 | 版本 | 站源 | 当前版本 | 包名 | 下载 |
 | --- | --- | --- | --- | --- |
-| **真果鉴** | 全部 6 个站源（含蓝果） | `0.9.11+95` | `com.zhenguojian.app` | [zhenguojian-0.9.11+95-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **蓝果鉴** | 仅蓝果 | `0.9.8+90` | `com.languojian.app` | [languojian-0.9.8+90-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **红果鉴** | 仅红果 | `0.9.6+89` | `com.hongguojian.app` | [hongguojian-0.9.6+89-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **真果鉴** | 全部 6 个站源（含蓝果） | `0.9.14+98` | `com.zhenguojian.app` | [zhenguojian-0.9.14+98-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **蓝果鉴** | 仅蓝果 | `0.9.11+93` | `com.languojian.app` | [languojian-0.9.11+93-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **红果鉴** | 仅红果 | `0.9.9+92` | `com.hongguojian.app` | [hongguojian-0.9.9+92-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
 
 > 三个版本包名各自独立，**可以同时安装**；版本号各自独立（记在 `versions.json`），更新时按安装包文件名里的版本号判断，互不影响。
 
-## 这次更新（0.9.11）
+## 这次更新（0.9.14）
 
-- **红果 VVC 播放修复**：红果部分剧集为 ByteVC2/VVC 编码，现支持自动转码播放并自动连播下一集（真果鉴、红果鉴）
-- **剧库更新进度更可靠**：每页/每部资料即时落盘并定期写源快照，更新中断后保留已拿到的进度，减少整轮重来（真果鉴）
-- **应用内更新更快更稳**：检测同时尝试直连与系统代理；下载优先快镜像，直连与系统代理双路回退，并带超时、断流保护与完整性校验（三版，VPN 开/关均可更新）
-- **黄豆入口移除**：真果鉴不再显示已不可用的黄豆渠道，历史数据保留（真果鉴）
-- **蓝果鉴 / 红果鉴**：独立版同步新版本与更新器修复；蓝果鉴仅蓝果源，红果鉴仅红果源
+- **连播更有保障**：这一集播完先等 0.5 秒，确认下一集 / 下一部已经加载好才切换；预载失败会自动重试；到点还没加载好会在屏幕中央提示并给「重试」按钮，不再直接切过去。连播本剧下一集与首页「连播下一部」都做了（三版）
+- **剧库更新更快更稳**：保存上限 32→256 MiB，增量写入、遇错即停；后台更新可用其余并发槽，同时保留前台名额。真果鉴实测自动更新从 12 分 30 秒降到 2 分 52 秒（真果鉴）
+- **从后台回来不再卡转圈**：切回 App 时保持暂停，不再误判卡住而重载（三版）
+- **蓝果鉴 / 红果鉴**：独立版同步最新代码；蓝果鉴仅蓝果源，红果鉴仅红果源
 
-完整公告见 [v0.9.11 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.11)。
+完整公告见 [v0.9.14 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.14)。
 
 ## 下载与安装
 
@@ -45,7 +44,7 @@
 > ⚠️ **从旧版升级请注意签名变化**
 >
 > - **0.9.7 起改用正式发布证书签名**，旧版（≤0.9.0）不能覆盖安装：请先在旧版「设置与备份 → 导出备份」，卸载旧版，安装新版后再「恢复备份」。
-> - 从 0.9.7 及之后版本升级到 0.9.11，可直接覆盖安装，数据保留。
+> - 从 0.9.7 及之后版本升级到 0.9.14，可直接覆盖安装，数据保留。
 > - 旧版（`com.duanju.duanju_app`，≤0.9.0）升级到独立包名的新版，同样需要先导出备份、装好后恢复。
 
 ## 功能
@@ -150,7 +149,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 - **必须在纯英文路径下构建**（中文路径会导致工具链失败）；构建时不要设 HTTP 代理。
 - 产物在 `dist/android/`，`SHA256SUMS.txt` 为校验清单。
 - **版本号独立**：记在 `versions.json`（按包名 slug 分别记 `version` 与 `build`），构建时由脚本传 `--build-name` / `--build-number` 并注入 `APP_VERSION`；谁改了谁递增自己的号。
-- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.11+95-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
+- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.14+98-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
 - **图标**：三版各自独立，`android/app/src/main/res/mipmap-*/ic_launcher_{zhenguo,languo,hongguo}.png`，由 `build.gradle.kts` 按 `EDITION` 选择；替换图标只需更新这三组 PNG。
 - **签名**：正式发布密钥不入库，仅保存在发布者本地；仓库只提交源码，不含构建产物、签名文件与任何密钥。
 
@@ -170,6 +169,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
+| 0.9.14 | 2027-01-02 | 连播防护（预载检测、失败自动重试、0.5 秒延迟、未就绪中央重试提示）；剧库更新保存上限 32→256 MiB、WAL 增量、遇错即停；后台更新并发槽优化；从后台回来保持暂停（真果鉴 0.9.14+98 / 蓝果鉴 0.9.11+93 / 红果鉴 0.9.9+92） |
 | 0.9.11 | 2027-01-01 | 红果 VVC 转码播放与自动连播；剧库更新 WAL 持久化；黄豆入口移除；应用内更新检测并发、下载镜像优先与 VPN/直连双路回退（真果鉴 0.9.11+95 / 蓝果鉴 0.9.8+90 / 红果鉴 0.9.6+89） |
 | 0.9.9 | 2026-12-29 | 站源更新稳定性修复（灰框、瞬时重试、404 中性、蓝果提示/超时、黄豆停用）；红果下载成品本地播放/合并/Emby 导出修复（真果鉴 0.9.9+93 / 蓝果鉴 0.9.6+88 / 红果鉴 0.9.4+87） |
 | 0.9.8 | 2026-12-26 | 红果限流修复；蓝果封面修复；三版独立新图标（真果鉴 0.9.8+92 / 蓝果鉴 0.9.5+87 / 红果鉴 0.9.3+86） |

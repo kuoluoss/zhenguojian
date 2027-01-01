@@ -9,12 +9,17 @@ class PlaybackPreloader extends ChangeNotifier {
   PlaybackPreloader(this.repository, {DateTime Function()? now})
     : _now = now ?? DateTime.now;
 
+  /// 预载失败后自动快速重试的次数（1s → 2s → 3s）；用完后再按 30s 冷却。
+  static const int maxQuickRetries = 3;
+
   final AppRepository repository;
   final DateTime Function() _now;
   PlaybackPlan? _ready;
   String? _identity;
   Timer? _delay;
-  DateTime _expires = DateTime(2000), _retryAt = DateTime(2000);
+  Timer? _retryTimer;
+  DateTime _expires = DateTime(2000);
+  int _attempts = 0;
   int _generation = 0;
   bool _closed = false, loading = false;
   String error = '';
@@ -33,6 +38,17 @@ class PlaybackPreloader extends ChangeNotifier {
     if (loading || _delay != null) return '正在准备下一集';
     return error.isNotEmpty ? '下一集预加载暂不可用，切集时会重新获取' : '播放后段提前准备下一集';
   }
+
+  /// 该集是否已经预载完成、可直接复用（未过期）。
+  bool readyFor(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    bool online = false,
+  }) =>
+      _ready != null &&
+      _now().isBefore(_expires) &&
+      _identity == _key(drama, episode, quality, online);
 
   String _key(Drama drama, Episode episode, int quality, bool online) =>
       '${drama.id}\u0000${episode.number}\u0000$quality\u0000$online';
@@ -57,7 +73,7 @@ class PlaybackPreloader extends ChangeNotifier {
     if (_ready != null ||
         loading ||
         _delay != null ||
-        _now().isBefore(_retryAt)) {
+        _retryTimer != null) {
       return;
     }
     final ticket = _generation;
@@ -95,16 +111,40 @@ class PlaybackPreloader extends ChangeNotifier {
         _ready = plan;
         _expires = expires;
         error = '';
+        _attempts = 0;
+        _retryTimer?.cancel();
+        _retryTimer = null;
       } catch (failure) {
         if (_closed || ticket != _generation) return;
         error = failure.toString();
-        _retryAt = _now().add(const Duration(seconds: 30));
+        _scheduleRetry(drama, episode, quality: quality, online: online);
       } finally {
         if (!_closed && ticket == _generation) {
           loading = false;
           notifyListeners();
         }
       }
+    });
+    notifyListeners();
+  }
+
+  void _scheduleRetry(
+    Drama drama,
+    Episode episode, {
+    required int quality,
+    required bool online,
+  }) {
+    _attempts++;
+    final delay = _attempts <= maxQuickRetries
+        ? Duration(seconds: _attempts)
+        : const Duration(seconds: 30);
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_closed || _identity != _key(drama, episode, quality, online)) {
+        return;
+      }
+      prepare(drama, episode, quality: quality, online: online);
     });
     notifyListeners();
   }
@@ -130,6 +170,9 @@ class PlaybackPreloader extends ChangeNotifier {
     _generation++;
     _delay?.cancel();
     _delay = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _attempts = 0;
     if (loading) {
       unawaited(repository.cancelPreload().catchError((Object _) {}));
     }
@@ -142,7 +185,9 @@ class PlaybackPreloader extends ChangeNotifier {
     final old = _ready;
     _ready = null;
     _identity = null;
-    _retryAt = DateTime(2000);
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _attempts = 0;
     error = '';
     if (old != null) _release(old);
     if (!_closed) notifyListeners();

@@ -176,6 +176,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       if (epoch != widget.store.profileEpoch) return;
       final status = _statuses[source.id];
       if (status == null) return;
+      if (status.error.isNotEmpty || status.storageError.isNotEmpty) return;
       // 原生报告还有更多历史分页未加载 → 继续下一轮。
       if (status.hasMore) continue;
       return;

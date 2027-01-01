@@ -361,4 +361,66 @@ void main() {
       store.dispose();
     },
   );
+
+  testWidgets(
+    'all-source update stops auto-continuing when the source reports an error',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'profiles': jsonEncode([
+          const LocalProfile(
+            id: 'default',
+            name: '管理员',
+            admin: true,
+            salt: '11111111111111111111111111111111',
+            pinHash:
+                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          ).toJson(),
+          const LocalProfile(
+            id: 'viewer',
+            name: '只看黄剧',
+            sources: ['huangju'],
+            download: false,
+          ).toJson(),
+        ]),
+        'activeProfile': 'viewer',
+      });
+      final store = LocalStore(await SharedPreferences.getInstance());
+      final repository = SourceFixtureRepository()
+        ..statuses['huangju'] = SourceStatus.fromJson({
+          'source': 'huangju',
+          'count': 3,
+          'hasMore': true,
+        });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SourcesScreen(repository: repository, store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final updateAll = find.byKey(const ValueKey('update-all-sources'));
+      await tester.ensureVisible(updateAll);
+      await tester.tap(updateAll);
+      await tester.pump();
+      expect(repository.operations, ['huangju:update']);
+
+      repository.statuses['huangju'] = SourceStatus.fromJson({
+        'source': 'huangju',
+        'count': 3,
+        'running': false,
+        'stage': '等待保存',
+        'hasMore': true,
+        'storageError': '剧库超过本地保存上限（32 MiB），新内容尚未保存，已暂停继续加载',
+      });
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(
+        repository.operations,
+        ['huangju:update'],
+        reason: '源报告错误/保存失败后不能继续自动续批空转',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      store.dispose();
+    },
+  );
 }

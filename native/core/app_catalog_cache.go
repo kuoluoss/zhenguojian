@@ -189,6 +189,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	defer engine.mu.Unlock()
 	previous := engine.catalogs[source]
 	state := engine.catalogStates[source]
+	freshItems := append([]nativeDrama(nil), result.Items...)
 	var items []nativeDrama
 	if result.Page == 1 {
 		items = result.Items
@@ -239,7 +240,7 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 	if base, _, categorized := strings.Cut(source, "|"); categorized {
 		engine.catalogs[base] = mergeNativeCatalog(engine.catalogs[base], items)
 	}
-	err := engine.saveCatalogPageLocked(source, result)
+	err := engine.saveCatalogPageLocked(source, result, freshItems)
 	result.saveError = err
 	if err != nil {
 		result.Warning = joinNativeWarnings(result.Warning, err.Error())

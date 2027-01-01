@@ -172,7 +172,14 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 				delay = idleDelay
 			}
 		}
-		lowPriorityReady := !background || limiter.foregroundWaiting == 0 && limiter.active == 0
+		// 后台（自动更新/预载）不再要求全局空闲才放行：保留至少 1 个槽给前台，
+		// 其余槽在无前台等待时允许后台并发使用。原实现要求 active == 0，
+		// 等于把所有后台请求串成一条队列：多源更新时一个慢请求会堵住全部站源。
+		limit := limiter.concurrency
+		if background && limit > 1 {
+			limit--
+		}
+		lowPriorityReady := !background || limiter.foregroundWaiting == 0
 		// 同一站源允许并发多个请求（受全局 concurrency 约束），只保留最小间隔节流。
 		//
 		// 旧实现在这里还有 `!gate.busy`，等于给每个站源加了一把互斥锁：
@@ -182,7 +189,7 @@ func (limiter *requestLimiter) acquire(ctx context.Context, request *http.Reques
 		//
 		// 去掉 gate.busy 后，节流完全由 interval（最小间隔）与 concurrency
 		// （全局并发上限）控制，既能真正并发，也不会对站点造成突发压力。
-		if lowPriorityReady && limiter.active < limiter.concurrency && delay <= 0 {
+		if lowPriorityReady && limiter.active < limit && delay <= 0 {
 			gate.lastStart = time.Now()
 			limiter.active++
 			limiter.mu.Unlock()
