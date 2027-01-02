@@ -1482,17 +1482,27 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
   /// 只保留中央的加载提示；任何用户操作都会立刻解除该状态、恢复常态。
   bool _autoAdvancing = false;
 
-  /// 自动连播「切到下一集/下一部」的延迟（XQ-0173）：播完先等 0.5 秒，
-  /// 期间仍可走预载；到点仍未预载完成则给中央「重试」提示，不再硬切。
+  /// 自动连播「切到下一集/下一部」的延迟（XQ-0173）：播完先等 0.5 秒再切。
   static const Duration _autoNextDelay = Duration(milliseconds: 500);
+
+  /// 自动连播进入新集/新部后最多等这么久（XQ-0176）：5 秒还没出画/没起播 →
+  /// 中央「重试」提示（加载不中断；之后加载好了自动撤掉提示并开始播放）。
+  static const Duration _autoNextLoadTimeout = Duration(seconds: 5);
 
   Timer? _autoNextTimer;
   int _autoNextToken = 0;
   bool _autoNextWaiting = false;
   bool _autoNextPrompt = false;
 
-  /// 「连播下一部」预载拿到的下一部详情；用于判断下一部第 1 集是否已预载完成。
-  DramaDetail? _nextDramaDetail;
+  /// 当前内容是否由自动连播（下一集/下一部）切进来的。
+  /// 据此决定「5 秒未出画 → 重试提示」的计时与提示是否适用；手动换集不适用。
+  bool _autoEntered = false;
+
+  /// 提示文案用：最近一次自动连播的目标是「下一部」（true）还是本剧「下一集」（false）。
+  bool _autoNextToNextDrama = false;
+
+  Timer? _autoNextLoadTimer;
+  int _autoNextLoadToken = 0;
 
   int _generation = 0;
   int _episodeIndex = 0;
@@ -1724,6 +1734,8 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     }
     // 0.7.4：自动连播切进来的页面一开始就静默（不弹控件）。
     _autoAdvancing = widget.autoEnter;
+    _autoEntered = widget.autoEnter;
+    _autoNextToNextDrama = widget.autoEnter;
     // 0.7.6：提前读一次系统媒体音量，避免第一次调音量时起点是 0。
     unawaited(_syncSystemVolume());
     unawaited(_syncScreenBrightness());
@@ -2050,7 +2062,6 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       // 0.6.9：取详情期间页面可能已被滑走。此时**不要**再写入共享预载器，
       // 否则会用旧页面的目标覆盖掉新页面正在准备的预载。
       if (_closed || !widget.active || detail.episodes.isEmpty) return;
-      _nextDramaDetail = detail;
       _preloader.prepare(
         detail.drama,
         detail.episodes.first,
@@ -2069,32 +2080,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         _episodeIndex + 1 < detail.episodes.length;
   }
 
-  /// 下一集/下一部是否已预载完成（可直接复用，无需切集时现解析）。
-  bool _autoNextReady() {
-    if (_hasNextEpisode) {
-      final detail = _detail!;
-      return _preloader.readyFor(
-        detail.drama,
-        detail.episodes[_episodeIndex + 1],
-        quality: _quality,
-      );
-    }
-    final next = widget.nextDrama;
-    if (next == null) return true;
-    final nextDetail = _nextDramaDetail;
-    if (nextDetail == null ||
-        nextDetail.drama.id != next.id ||
-        nextDetail.episodes.isEmpty) {
-      return false;
-    }
-    return _preloader.readyFor(
-      nextDetail.drama,
-      nextDetail.episodes.first,
-      quality: _quality,
-    );
-  }
-
-  /// 本集播完 → 先延迟 0.5 秒（同时让预载/重试继续跑），再决定切还是提示。
+  /// 本集播完 → 先延迟 0.5 秒（同时让预载/重试继续跑），到点直接切。
   void _beginAutoNextDelay() {
     if (_closed) return;
     _autoNextTimer?.cancel();
@@ -2128,41 +2114,67 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     if (next != null) unawaited(_preloadNextDrama(next));
   }
 
+  /// 本集播完 → 0.5 秒后直接切下一集/下一部（不再等预载；XQ-0176）。
   void _continueAutoNext() {
     if (_closed || !mounted) return;
-    if (!_ready || _loading || _error != null) {
-      if (_autoNextWaiting) {
-        setState(() => _autoNextWaiting = false);
-        _refreshFullscreen(immediate: true);
-      }
-      return;
-    }
-    if (_autoNextReady()) {
-      setState(() {
-        _autoNextWaiting = false;
-        _autoNextPrompt = false;
-      });
-      _refreshFullscreen(immediate: true);
-      _performAutoNext();
-    } else {
-      setState(() {
-        _autoNextWaiting = false;
-        _autoNextPrompt = true;
-      });
-      _refreshFullscreen(immediate: true);
-    }
+    setState(() {
+      _autoNextWaiting = false;
+      _autoNextPrompt = false;
+    });
+    _refreshFullscreen(immediate: true);
+    _performAutoNext();
   }
 
   void _performAutoNext() {
     if (_hasNextEpisode) {
+      _autoNextToNextDrama = false;
       unawaited(_playEpisode(_episodeIndex + 1, auto: true));
       return;
     }
+    _autoNextToNextDrama = true;
     if (_fullscreenRouteOpen) _exitFullscreen();
     widget.onFinished();
   }
 
-  /// 中央「重试」：下一集 → 立刻再走一次加载；下一部 → 按原路径切过去由新页加载。
+  /// 自动连播进入新集/新部后开始 5 秒计时：到点仍没出画且没有报错 → 显示「重试」提示。
+  /// 加载本身不中断；加载成功/出画后由 [_noteAutoNextLoaded] 撤掉提示。
+  void _armAutoNextWatchdog() {
+    _autoNextLoadTimer?.cancel();
+    final token = ++_autoNextLoadToken;
+    _autoNextLoadTimer = Timer(_autoNextLoadTimeout, () {
+      _autoNextLoadTimer = null;
+      if (_closed || !mounted || token != _autoNextLoadToken || !_autoEntered) {
+        return;
+      }
+      if (_autoNextLoaded || _error != null || _autoNextPrompt) return;
+      setState(() => _autoNextPrompt = true);
+      _refreshFullscreen(immediate: true);
+    });
+  }
+
+  void _stopAutoNextWatchdog() {
+    _autoNextLoadTimer?.cancel();
+    _autoNextLoadTimer = null;
+    _autoNextLoadToken++;
+  }
+
+  /// 新集/新部是否已出画或已起播（5 秒超时的判据）。
+  bool get _autoNextLoaded =>
+      _hasVideoFrame || (_player?.state.playing ?? false);
+
+  /// 加载完成/出画 → 停表；若超时提示已出现，撤掉提示让画面继续播。
+  void _noteAutoNextLoaded() {
+    if (_closed || !mounted) return;
+    if (_autoNextLoadTimer == null && !_autoNextPrompt) return;
+    if (!_autoNextLoaded) return;
+    _stopAutoNextWatchdog();
+    if (_autoNextPrompt) {
+      setState(() => _autoNextPrompt = false);
+      _refreshFullscreen(immediate: true);
+    }
+  }
+
+  /// 中央「重试」：重新加载当前这集（XQ-0176：提示出现在自动切入的新集上）。
   void _retryAutoNext() {
     if (_closed || !mounted) return;
     _autoNextTimer?.cancel();
@@ -2173,22 +2185,23 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       _autoNextWaiting = false;
     });
     _refreshFullscreen(immediate: true);
-    if (_hasNextEpisode) {
-      unawaited(_playEpisode(_episodeIndex + 1, auto: true));
-      return;
-    }
-    _performAutoNext();
+    _ready = false;
+    unawaited(_playerReleased ? _resumeAfterRelease() : _prepare(force: true));
   }
 
   void _cancelAutoNextPending() {
     _autoNextTimer?.cancel();
     _autoNextTimer = null;
     _autoNextToken++;
+    _stopAutoNextWatchdog();
     _autoNextWaiting = false;
     _autoNextPrompt = false;
   }
 
   String get _autoNextTargetWord => _hasNextEpisode ? '下一集' : '下一部';
+
+  /// 超时提示文案用：切入后的当前内容是被当作「下一部」还是本剧「下一集」。
+  String get _autoNextPromptWord => _autoNextToNextDrama ? '下一部' : '下一集';
 
   Widget _autoNextLoadingHint() => IgnorePointer(
     child: LoadingHint(
@@ -2206,7 +2219,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '$_autoNextTargetWord还没加载好',
+            '$_autoNextPromptWord还没加载好',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white70),
           ),
@@ -2440,6 +2453,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
           // 因此必须在**位置流**上检查；只在 playing 流检查会永远不满足条件，
           // 发送端会一直等不到确认（老播放器同样挂在这里）。
           _acknowledgeHandoff();
+          _noteAutoNextLoaded();
         }),
       );
     }
@@ -2486,6 +2500,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
           _scheduleHide();
           _acknowledgeHandoff();
         }
+        _noteAutoNextLoaded();
       }),
     );
     _subscriptions.add(
@@ -2518,6 +2533,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       _hasVideoFrame = true;
       if (mounted && !_closed) setState(() {});
     }
+    _noteAutoNextLoaded();
     if ((ratio - _aspectRatio).abs() < 0.01) return;
     setState(() => _aspectRatio = ratio);
     _refreshFullscreen();
@@ -2539,6 +2555,8 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     // 那时 `initState` 读到的 `autoEnter` 还是 false。这里补一次。
     if (widget.autoEnter && !oldWidget.autoEnter && !_ready) {
       _autoAdvancing = true;
+      _autoEntered = true;
+      _autoNextToNextDrama = true;
     }
     if (widget.active && !oldWidget.active) {
       // 成为当前页：重新上报能否切下一集，避免沿用上一页的状态。
@@ -3122,6 +3140,8 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     // 任何手动换集（上下滑 / 选集 / 上一集按钮）都传默认 false，行为不变。
     _cancelAutoNextPending();
     _autoAdvancing = auto;
+    _autoEntered = auto;
+    if (!auto) _autoNextToNextDrama = false;
     // 换集前先把当前集的进度存下来，否则切走就丢。
     await _saveProgress();
     // 0.3.5：等待落盘期间页面可能已被滑走（播放器已释放）。
@@ -3158,9 +3178,12 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     if (player == null) return;
     if (_ready && !force) return;
     final generation = ++_generation;
+    // XQ-0176：自动连播切入的这集/这部，从开始加载起算 5 秒未出画 → 提示重试。
+    if (_autoEntered) _armAutoNextWatchdog();
     setState(() {
       _loading = true;
       _error = null;
+      _autoNextPrompt = false;
       // 0.7.13：新一集重新判断"是否已出画面"。
       _hasVideoFrame = false;
       _frameTicks = 0;
@@ -3356,8 +3379,10 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       // 0.7.2（XQ-0104）：自动连播失败时必须解除静默，否则控件会一直不出现，
       // 用户连"重试"以外的操作都摸不到。
       _autoAdvancing = false;
+      _stopAutoNextWatchdog();
       setState(() {
         _loading = false;
+        _autoNextPrompt = false;
         // 0.6.9：进入错误态后不再"等待第一帧"，否则加载提示会盖住"点击重试"。
         _awaitingFirstFrame = false;
         _firstFrameTicks = 0;
@@ -4501,6 +4526,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
                     // 本页不在前台时不渲染加载提示：它在 IndexedStack 里保持存活，
                     // 若继续渲染，里面的旋转动画会让测试的 pumpAndSettle 永不返回。
                     if (widget.active &&
+                        !_autoNextPrompt &&
                         (_loading ||
                             (_awaitingFirstFrame &&
                                 !(_player?.state.playing ?? false)) ||
@@ -4978,6 +5004,7 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         // 本页不在前台时不渲染：它在 IndexedStack 里保持存活，
         // 渲染中的旋转动画会让测试的 pumpAndSettle 永不返回。
         if (widget.active &&
+            !_autoNextPrompt &&
             (_loading ||
                 (_awaitingFirstFrame && !(state?.playing ?? false)) ||
                 // 注意：必须排除 `_userPaused`，否则用户暂停后会错误地显示加载提示。
