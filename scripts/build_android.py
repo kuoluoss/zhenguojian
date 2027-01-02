@@ -13,6 +13,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--abi', action='append', choices=['arm64-v8a', 'armeabi-v7a', 'x86_64'])
 parser.add_argument('--cn-mirrors', action='store_true', help='使用 Flutter 中国镜像和阿里云 Maven 镜像')
+parser.add_argument('--dart-define-file', help='本地 JSON 文件：构建期额外注入 --dart-define-from-file（如日志上传令牌，不进入仓库）')
 add_variant_argument(parser)
 options = parser.parse_args()
 variant = BuildVariant(options.edition)
@@ -33,6 +34,8 @@ with china_mirror_environment(environment, options.cn_mirrors) as env, mirrored_
                    cwd=root, env=env, check=True)
     subprocess.run([flutter, 'pub', 'get', '--enforce-lockfile'], cwd=root, env=env, check=True)
     build_args = [flutter, 'build', 'apk', '--release', '--split-per-abi', '--no-pub', *variant.flutter_arguments, *variant.version_arguments]
+    if options.dart_define_file:
+        build_args += ['--dart-define-from-file=' + str(Path(options.dart_define_file).resolve())]
     if options.abi:
         targets = {'arm64-v8a': 'android-arm64', 'armeabi-v7a': 'android-arm', 'x86_64': 'android-x64'}
         build_args += ['--target-platform', ','.join(targets[abi] for abi in options.abi)]

@@ -18,6 +18,7 @@ import 'local_store.dart';
 import 'models.dart';
 import 'network_state.dart';
 import 'playback_preferences.dart';
+import 'playback_diagnostics.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'player_interactions.dart';
@@ -1457,6 +1458,7 @@ class _FeedPage extends StatefulWidget {
 class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
   Player? _player;
   VideoController? _video;
+  String _diagSession = '';
   PlayerInteractions? _interactions;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   DramaDetail? _detail;
@@ -2267,6 +2269,11 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       }
       final current = _player;
       if (current == null) return;
+      if (logUploadEnabled && _diagSession.isNotEmpty) {
+        unawaited(
+          PlaybackDiagnostics.instance.sample(current, session: _diagSession),
+        );
+      }
       // 兜底一：地址已交出但迟迟不起播（弱网 / 服务端迟迟不给数据）。
       if (_awaitingFirstFrame &&
           _foreground &&
@@ -2376,14 +2383,29 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
     final player =
         widget.playerFactory?.call() ??
         Player(
-          configuration: const PlayerConfiguration(
+          configuration: PlayerConfiguration(
             bufferSize: 32 * 1024 * 1024,
+            logLevel: logUploadEnabled ? MPVLogLevel.info : MPVLogLevel.error,
           ),
         );
     _player = player;
     // 测试环境注入视频层时不去创建 VideoController：
     // 它会调用原生 platform channel，在测试里必然失败并污染用例结果。
     _video = widget.videoBuilder == null ? VideoController(player) : null;
+    if (logUploadEnabled) {
+      _diagSession = PlaybackDiagnostics.instance.log.newSession('feed');
+      _subscriptions.add(
+        player.stream.log.listen(
+          (entry) => PlaybackDiagnostics.instance.log.recordMpv(
+            entry,
+            session: _diagSession,
+          ),
+        ),
+      );
+      unawaited(
+        PlaybackDiagnostics.instance.probeSession(player, session: _diagSession),
+      );
+    }
     final interactions = PlayerInteractions(
       player: player,
       available: () =>
@@ -3267,6 +3289,27 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
         }
         if (!_attemptAlive(player)) return;
       }
+      if (logUploadEnabled) {
+        PlaybackDiagnostics.instance.log.updateContext({
+          'source': detail.drama.source,
+          'sourceId': detail.drama.sourceId,
+          'dramaId': detail.drama.id,
+          'dramaTitle': detail.drama.title,
+          'episode': detail.episodes[index].number,
+          'episodeIndex': index,
+          'episodeCount': detail.episodes.length,
+          'planQuality': plan.quality,
+          'planQualities': plan.qualities,
+          'requestedQuality': _quality,
+          'speed': _speed,
+          'local': plan.local,
+          'transcode': plan.needsTranscode,
+          'routeIndex': plan.routeIndex,
+          'routeCount': plan.routeCount,
+          'urlHost': Uri.tryParse(plan.url)?.host ?? '',
+          'singleDrama': widget.singleDrama,
+        }, session: _diagSession);
+      }
       // 与现有播放器保持一致：设置协议白名单、解密密钥与重试参数。
       // 所有原生调用串行执行（0.3.1），避免并发打断导致卡顿。
       await _serialize(() async {
@@ -3376,6 +3419,17 @@ class _FeedPageState extends State<_FeedPage> with WidgetsBindingObserver {
       _refreshAspectRatio();
     } catch (error) {
       if (_closed || generation != _generation) return;
+      if (logUploadEnabled) {
+        PlaybackDiagnostics.instance.log.addEvent(
+          'prepare_error',
+          {
+            'message': redactDiagnosticText(
+              error is AppFailure ? error.message : error.toString(),
+            ),
+          },
+          session: _diagSession,
+        );
+      }
       // 0.7.2（XQ-0104）：自动连播失败时必须解除静默，否则控件会一直不出现，
       // 用户连"重试"以外的操作都摸不到。
       _autoAdvancing = false;

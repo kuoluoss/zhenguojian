@@ -15,20 +15,19 @@
 
 | 版本 | 站源 | 当前版本 | 包名 | 下载 |
 | --- | --- | --- | --- | --- |
-| **真果鉴** | 全部 6 个站源（含蓝果） | `0.9.15+99` | `com.zhenguojian.app` | [zhenguojian-0.9.15+99-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **蓝果鉴** | 仅蓝果 | `0.9.12+94` | `com.languojian.app` | [languojian-0.9.12+94-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
-| **红果鉴** | 仅红果 | `0.9.10+93` | `com.hongguojian.app` | [hongguojian-0.9.10+93-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **真果鉴** | 全部 6 个站源（含蓝果） | `0.9.16+100` | `com.zhenguojian.app` | [zhenguojian-0.9.16+100-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **蓝果鉴** | 仅蓝果 | `0.9.13+95` | `com.languojian.app` | [languojian-0.9.13+95-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
+| **红果鉴** | 仅红果 | `0.9.11+94` | `com.hongguojian.app` | [hongguojian-0.9.11+94-arm64-v8a.apk](https://github.com/kuoluoss/zhenguojian/releases/latest) |
 
 > 三个版本包名各自独立，**可以同时安装**；版本号各自独立（记在 `versions.json`），更新时按安装包文件名里的版本号判断，互不影响。
 
-## 这次更新（0.9.15）
+## 这次更新（0.9.16）
 
-- **跳着看、连播更顺手**：这一集播完（或你拖到片尾）后直接进入下一集 / 下一部，不再因为下一集还没来得及加载就立刻弹「重试」。切过去后先正常加载；如果 5 秒还没加载出来，才提示并给「重试」按钮；等待期间加载不会停，加载好了会自动开始播放（三版）
-- **点「重试」= 重新加载当前这集**：不是跳过这集；会重新计时 5 秒
-- **明确失败立即提示**：如果站源直接报错，会马上显示错误原因和「重试」，不用等 5 秒
+- **新增「提交日志」**：遇到播放卡顿等问题时，点首页右上角「⋮」→「提交日志」→ 确认提交，即可把最近 10 分钟的播放诊断日志（设备信息、解码方式、帧率、丢帧、缓冲、mpv 日志等）发给开发者，帮助更快定位问题；提交成功会显示编号
+- **只带最近 10 分钟**：日志只含最近 10 分钟诊断信息与最新播放上下文，不含播放地址、解密密钥；仅上传到维护者的私有日志仓库
 - **蓝果鉴 / 红果鉴**：独立版同步同一改动；蓝果鉴仅蓝果源，红果鉴仅红果源
 
-完整公告见 [v0.9.15 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.15)。
+完整公告见 [v0.9.16 Release](https://github.com/kuoluoss/zhenguojian/releases/tag/v0.9.16)。
 
 ## 下载与安装
 
@@ -44,7 +43,7 @@
 > ⚠️ **从旧版升级请注意签名变化**
 >
 > - **0.9.7 起改用正式发布证书签名**，旧版（≤0.9.0）不能覆盖安装：请先在旧版「设置与备份 → 导出备份」，卸载旧版，安装新版后再「恢复备份」。
-> - 从 0.9.7 及之后版本升级到 0.9.15，可直接覆盖安装，数据保留。
+> - 从 0.9.7 及之后版本升级到 0.9.16，可直接覆盖安装，数据保留。
 > - 旧版（`com.duanju.duanju_app`，≤0.9.0）升级到独立包名的新版，同样需要先导出备份、装好后恢复。
 
 ## 功能
@@ -149,7 +148,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 - **必须在纯英文路径下构建**（中文路径会导致工具链失败）；构建时不要设 HTTP 代理。
 - 产物在 `dist/android/`，`SHA256SUMS.txt` 为校验清单。
 - **版本号独立**：记在 `versions.json`（按包名 slug 分别记 `version` 与 `build`），构建时由脚本传 `--build-name` / `--build-number` 并注入 `APP_VERSION`；谁改了谁递增自己的号。
-- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.15+99-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
+- 产物名 `<slug>-<version>+<build>-<abi>.apk`，如 `zhenguojian-0.9.16+100-arm64-v8a.apk`；更新按文件名里的「主.次.修+构建号」判断，不依赖 Release tag；一轮更新只建一个 Release，放本轮实际要发的包即可。
 - **图标**：三版各自独立，`android/app/src/main/res/mipmap-*/ic_launcher_{zhenguo,languo,hongguo}.png`，由 `build.gradle.kts` 按 `EDITION` 选择；替换图标只需更新这三组 PNG。
 - **签名**：正式发布密钥不入库，仅保存在发布者本地；仓库只提交源码，不含构建产物、签名文件与任何密钥。
 
@@ -169,6 +168,7 @@ python3 scripts/build_android.py --abi arm64-v8a --edition hongguo
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
+| 0.9.16 | 2027-01-02 | 新增「提交日志」：首页右上角 ⋮ → 提交日志，采集最近 10 分钟诊断信息（mpv 日志、硬解方式、帧率、丢帧、缓冲、设备与播放上下文，脱敏后上传私有日志仓库）（真果鉴 0.9.16+100 / 蓝果鉴 0.9.13+95 / 红果鉴 0.9.11+94） |
 | 0.9.15 | 2027-01-02 | 连播跳看优化：播完 0.5 秒直接切下一集/下一部；切过去后 5 秒未出画才提示重试（加载继续、好了自动播放并撤提示；点重试重新加载当前集；明确报错立即显示）（真果鉴 0.9.15+99 / 蓝果鉴 0.9.12+94 / 红果鉴 0.9.10+93） |
 | 0.9.14 | 2027-01-02 | 连播防护（预载检测、失败自动重试、0.5 秒延迟、未就绪中央重试提示）；剧库更新保存上限 32→256 MiB、WAL 增量、遇错即停；后台更新并发槽优化；从后台回来保持暂停（真果鉴 0.9.14+98 / 蓝果鉴 0.9.11+93 / 红果鉴 0.9.9+92） |
 | 0.9.11 | 2027-01-01 | 红果 VVC 转码播放与自动连播；剧库更新 WAL 持久化；黄豆入口移除；应用内更新检测并发、下载镜像优先与 VPN/直连双路回退（真果鉴 0.9.11+95 / 蓝果鉴 0.9.8+90 / 红果鉴 0.9.6+89） |

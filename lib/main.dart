@@ -19,6 +19,7 @@ import 'profiles_screen.dart';
 import 'media_library.dart';
 import 'package_smoke.dart';
 import 'lan_controller.dart';
+import 'playback_diagnostics.dart';
 import 'vertical_feed_screen.dart';
 import 'upstream_config.dart';
 
@@ -32,6 +33,15 @@ Future<void> main(List<String> arguments) async {
     await windowManager.ensureInitialized();
   }
   MediaKit.ensureInitialized();
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    if (logUploadEnabled) {
+      PlaybackDiagnostics.instance.log.addEvent('flutter_error', {
+        'message': redactDiagnosticText(details.exceptionAsString()),
+      });
+    }
+    previousOnError?.call(details);
+  };
   if (Platform.isWindows && arguments.firstOrNull == '--package-smoke') {
     await runPackageSmoke(arguments);
     return;

@@ -71,8 +71,42 @@ class MainActivity : FlutterActivity() {
                         @Suppress("DEPRECATION")
                         packageInfo.versionCode.toLong()
                     }
-                    result.success(mapOf("television" to television, "version" to version,
-                        "buildNumber" to buildNumber))
+                    val metrics = resources.displayMetrics
+                    val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    val windowManager = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                    @Suppress("DEPRECATION")
+                    val refreshRate = windowManager.defaultDisplay.refreshRate
+                    val codecs = runCatching {
+                        android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+                            .filter { info ->
+                                !info.isEncoder && info.supportedTypes.any { type ->
+                                    type == "video/avc" || type == "video/hevc"
+                                }
+                            }
+                            .map { info ->
+                                val software = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    info.isSoftwareOnly
+                                } else {
+                                    val name = info.name.lowercase()
+                                    name.startsWith("c2.android.") || name.startsWith("omx.google.") ||
+                                        name.contains(".sw.") || name.contains("software")
+                                }
+                                val types = info.supportedTypes
+                                    .filter { it == "video/avc" || it == "video/hevc" }
+                                    .joinToString(",") { if (it == "video/hevc") "hevc" else "avc" }
+                                "${info.name} [${types}] ${if (software) "sw" else "hw"}"
+                            }
+                    }.getOrDefault(emptyList())
+                    result.success(mapOf(
+                        "television" to television, "version" to version, "buildNumber" to buildNumber,
+                        "manufacturer" to Build.MANUFACTURER, "brand" to Build.BRAND, "model" to Build.MODEL,
+                        "sdkInt" to Build.VERSION.SDK_INT, "release" to Build.VERSION.RELEASE,
+                        "abis" to Build.SUPPORTED_ABIS.toList(), "lowRam" to activityManager.isLowRamDevice,
+                        "refreshRate" to refreshRate.toDouble(),
+                        "screenWidth" to metrics.widthPixels, "screenHeight" to metrics.heightPixels,
+                        "density" to metrics.density.toDouble(),
+                        "codecs" to codecs,
+                    ))
                 } else if (call.method == "systemProxy") {
                     val connection = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                     val proxy = connection.defaultProxy

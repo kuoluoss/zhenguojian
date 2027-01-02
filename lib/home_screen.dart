@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -36,6 +36,7 @@ import 'drama_actions.dart';
 import 'library_updater.dart';
 import 'saved_library.dart';
 import 'media_library.dart';
+import 'playback_diagnostics.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -99,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _updateNotice = false;
   bool _selectionMode = false;
   bool _showRecommendations = false;
+  bool _logsSubmitting = false;
 
   /// 双击「首页」标签时自增，通知竖滑流重新随机。
   final _feedRefresh = ValueNotifier<int>(0);
@@ -1081,6 +1083,66 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// 「⋮ → 提交日志」：用户复现卡顿后手动提交最近 10 分钟的诊断日志。
+  Future<void> _submitLogs() async {
+    if (_logsSubmitting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('提交日志'),
+        content: const Text(
+          '将上传最近 10 分钟的诊断日志（设备与系统信息、播放状态、解码方式、帧率、丢帧、mpv 日志）。\n\n'
+          '不含播放地址、解密密钥；日志只上传到私有仓库。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('提交'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _logsSubmitting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('正在提交日志…')));
+    LogUploadResult? result;
+    String? failure;
+    try {
+      result = await PlaybackDiagnostics.instance.submit();
+    } on LogUploadException catch (error) {
+      failure = error.message;
+    } catch (_) {
+      failure = '提交失败，请稍后重试';
+    }
+    if (!mounted) return;
+    setState(() => _logsSubmitting = false);
+    messenger.hideCurrentSnackBar();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(result != null ? '日志已提交' : '提交失败'),
+        content: Text(
+          result != null
+              ? '编号：${result.id}\n\n已上传到私有日志仓库。'
+              : '$failure\n\n请稍后再点一次「提交日志」重试。',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('好的'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.store,
@@ -1219,6 +1281,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       );
                     } else if (value == 'display') {
                       _chooseDisplayMode();
+                    } else if (value == 'logs') {
+                      unawaited(_submitLogs());
                     } else if (value == 'about') {
                       showAboutDialog(
                         context: context,
@@ -1285,6 +1349,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       value: 'settings',
                       child: Text('设置与备份'),
                     ),
+                    if (logUploadEnabled)
+                      const PopupMenuItem(
+                        key: ValueKey('submit-logs'),
+                        value: 'logs',
+                        child: Text('提交日志'),
+                      ),
                     // 「界面模式」入口已隐藏（0.2.26）。
                     //
                     // 用户要求：下个版本仅保留手机版，暂停 TV 版。
@@ -2093,4 +2163,3 @@ class _SourcePickerSheetState extends State<_SourcePickerSheet> {
     );
   }
 }
-
